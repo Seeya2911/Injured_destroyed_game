@@ -1,0 +1,54 @@
+/* Tactical Naval / Command Center Theme Tokens */
+@theme {
+  --color-bg: #0A1520;
+  --color-panel: #112230;
+  --color-panel2: #17303F;
+  --color-line: #25475A;
+  --color-ink: #E8F1F5;
+  --color-muted: #7F9BAA;
+  --color-green: #3DF2A6;
+  --color-amber: #FFB547;
+  --color-red: #FF4D5E;
+  --color-cyan: #4CC9F0;
+  --color-lime: #B8E04A;
+  --color-orange: #FF7A45;
+  --color-gold: #F5C84C;
+
+  --font-display: 'Bebas Neue', sans-serif;
+  --font-ui: 'Rajdhani', system-ui, -apple-system, sans-serif;
+  --font-mono: 'Share Tech Mono', ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --bg: #0A1520;
+  --panel: #112230;
+  --panel2: #17303F;
+  --line: #25475A;
+  --ink: #E8F1F5;
+  --muted: #7F9BAA;
+  --green: #3DF2A6;
+  --amber: #FFB547;
+  --red: #FF4D5E;
+  --cyan: #4CC9F0;
+  --lime: #B8E04A;
+  --orange: #FF7A45;
+  --gold: #F5C84C;
+
+  --font-display: 'Bebas Neue', sans-serif;
+  --font-ui: 'Rajdhani', system-ui, -apple-system, sans-serif;
+  --font-mono: 'Share Tech Mono', ui-monospace, SFMono-Regular, monospace;
+}
+
+.font-display {
+  font-family: var(--font-display);
+  letter-spacing: 0.04em;
+}
+
+.font-ui {
+  font-family: var(--font-ui);
+}
+
+.font-coord-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}

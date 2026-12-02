@@ -216,7 +216,7 @@ export class RoomManager {
     let removed = 0;
     for (const [code, room] of this.rooms.entries()) {
       const bothDisconnected = !room.socketIds[0] && !room.socketIds[1];
-      const maxAge = bothDisconnected ? Math.min(maxIdleMs, 15 * 60_000) : maxIdleMs;
+      const maxAge = bothDisconnected ? Math.min(maxIdleMs, 30 * 60_000) : maxIdleMs;
       if (now - room.lastActivityAt > maxAge) {
         this.clearTurnTimer(room);
         this.clearBotTimer(room);

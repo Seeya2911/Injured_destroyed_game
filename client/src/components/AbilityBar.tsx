@@ -1,9 +1,11 @@
-import { Bomb, Compass, Crosshair, NotebookPen, Radar, ShieldAlert, X } from 'lucide-react';
+import { Bomb, NotebookPen, X } from 'lucide-react';
 import {
   type CellId,
   type ClientAbilityAvailability,
   type ClientGameView,
 } from '@injured-destroyed/shared';
+import { DecoyMaskIcon, SubmarineIcon, TankIcon } from './UnitIcons';
+import { Button } from './ui';
 
 export type AbilityMode =
   | { kind: 'none' }
@@ -25,13 +27,16 @@ interface ActionBarProps {
   onChangeAbilityMode: (mode: AbilityMode) => void;
 }
 
-function getShortDisabledReason(avail: ClientAbilityAvailability, isMyTurn: boolean): string {
-  if (!avail.enabledByRoom) return 'Turned off for this room';
-  if (avail.used) return 'Already used';
-  if (!isMyTurn) return 'Wait for your turn';
-  if (avail.reasonIfDisabled?.toLowerCase().includes('tank')) return 'No living tank';
-  if (avail.reasonIfDisabled?.toLowerCase().includes('submarine')) return 'No living submarine';
-  return avail.reasonIfDisabled ?? 'Unavailable';
+function getShortDisabledReason(
+  avail: ClientAbilityAvailability,
+  isMyTurn: boolean
+): string {
+  if (!avail.enabledByRoom) return 'OFF';
+  if (avail.used) return 'USED';
+  if (!isMyTurn) return 'WAIT';
+  if (avail.reasonIfDisabled?.toLowerCase().includes('tank')) return 'NO TANK';
+  if (avail.reasonIfDisabled?.toLowerCase().includes('submarine')) return 'NO SUB';
+  return 'LOCKED';
 }
 
 export function ActionBar({
@@ -58,32 +63,38 @@ export function ActionBar({
     !singleIsCalled &&
     !submitting;
 
-  let callLabel = 'Call it!';
+  let callLabel = 'CALL IT!';
   let callDisabledReason: string | null = null;
 
   if (selectedCells.length > 1) {
-    callDisabledReason = 'Select exactly one cell to call';
+    callDisabledReason = 'Select 1 cell to call';
   } else if (!isMyTurn) {
     callDisabledReason = 'Wait for your turn';
   } else if (abilityMode.kind !== 'none') {
-    callDisabledReason = 'Finish or cancel active ability';
+    callDisabledReason = 'Finish or cancel ability';
   } else if (!singleCell) {
     callDisabledReason = 'Select a cell first';
   } else if (singleIsCalled) {
     callDisabledReason = `${singleCell} already called`;
   } else {
-    callLabel = `Call ${singleCell}!`;
+    callLabel = `CALL ${singleCell}!`;
   }
 
   const abilities = [
     {
       id: 'submarine_relocate' as const,
       name: 'Relocate',
-      icon: Compass,
       availability: yourAbilities.submarineRelocate,
       tooltip:
-        'Once per game (requires a living Submarine): click a living Submarine on your Fair Grid, then click any empty adjacent cell opponent has not called.',
+        'Once per game (requires a living Submarine): click a living Submarine on Your Fleet, then click an adjacent empty uncalled cell.',
       isActive: abilityMode.kind === 'submarine_relocate',
+      accent: '#4CC9F0',
+      renderIcon: (dimmed: boolean) => (
+        <SubmarineIcon
+          className={`w-5 h-5 ${dimmed ? 'opacity-35' : ''}`}
+          style={{ color: '#4CC9F0' }}
+        />
+      ),
       onClick: () =>
         onChangeAbilityMode(
           abilityMode.kind === 'submarine_relocate'
@@ -94,11 +105,17 @@ export function ActionBar({
     {
       id: 'tank_scan' as const,
       name: 'Scan',
-      icon: Radar,
       availability: yourAbilities.tankScan,
       tooltip:
-        'Once per game (requires a living Tank): scan any row (A–J) or column (1–12) to learn "Something here" or "Nothing here" for real living units.',
+        'Once per game (requires a living Tank): scan any row (A–J) or column (1–12).',
       isActive: abilityMode.kind === 'tank_scan',
+      accent: '#B8E04A',
+      renderIcon: (dimmed: boolean) => (
+        <TankIcon
+          className={`w-5 h-5 ${dimmed ? 'opacity-35' : ''}`}
+          style={{ color: '#B8E04A' }}
+        />
+      ),
       onClick: () =>
         onChangeAbilityMode(
           abilityMode.kind === 'tank_scan' ? { kind: 'none' } : { kind: 'tank_scan' }
@@ -107,11 +124,16 @@ export function ActionBar({
     {
       id: 'place_mine' as const,
       name: 'Mine',
-      icon: Bomb,
       availability: yourAbilities.mine,
-      tooltip:
-        'Once per game: click an empty uncalled cell on your Fair Grid to hide a Mine that skips your opponent’s next normal turn if called.',
+      tooltip: 'Hide 1 Mine on Your Fleet. Opponent skips a turn if they call it.',
       isActive: abilityMode.kind === 'place_mine',
+      accent: '#FF4D5E',
+      renderIcon: (dimmed: boolean) => (
+        <Bomb
+          className={`w-4 h-4 ${dimmed ? 'opacity-35' : ''}`}
+          style={{ color: '#FF4D5E' }}
+        />
+      ),
       onClick: () =>
         onChangeAbilityMode(
           abilityMode.kind === 'place_mine' ? { kind: 'none' } : { kind: 'place_mine' }
@@ -120,11 +142,16 @@ export function ActionBar({
     {
       id: 'place_decoy' as const,
       name: 'Decoy',
-      icon: ShieldAlert,
       availability: yourAbilities.decoy,
-      tooltip:
-        'Once per game: click an empty cell on your Fair Grid whose cell and 8 neighbours are uncalled, then choose which unit it pretends to be.',
+      tooltip: 'Hide 1 Decoy on Your Fleet that emits false injury clues.',
       isActive: abilityMode.kind === 'place_decoy',
+      accent: '#4CC9F0',
+      renderIcon: (dimmed: boolean) => (
+        <DecoyMaskIcon
+          className={`w-4 h-4 ${dimmed ? 'opacity-35' : ''}`}
+          style={{ color: '#4CC9F0' }}
+        />
+      ),
       onClick: () =>
         onChangeAbilityMode(
           abilityMode.kind === 'place_decoy'
@@ -134,165 +161,216 @@ export function ActionBar({
     },
   ];
 
+  const myCallsCount = view.logs.filter((l) => l.kind === 'call' && l.actor === view.you).length;
+  const myHitsCount = view.logs.filter(
+    (l) =>
+      l.kind === 'call' &&
+      l.actor === view.you &&
+      (l.hit === 'unit' || (l.injuredTypes && l.injuredTypes.length > 0))
+  ).length;
+
   return (
-    <footer className="shrink-0 w-full z-20">
-      <div className="max-w-[1600px] mx-auto px-3 sm:pl-11 sm:pr-4">
-        {/* Context-sensitive hint line */}
-        <div
-          data-testid="context-hint-line"
-          className="text-center font-note text-xs font-bold py-0.5 truncate"
-          style={{
-            color:
-              abilityMode.kind !== 'none'
-                ? 'var(--ink-blue)'
-                : isMyTurn
-                  ? 'var(--ink-primary)'
-                  : 'var(--ink-pencil)',
-          }}
-        >
-          {contextHint}
+    <footer className="shrink-0 w-full z-20 px-3 sm:px-5 pb-2.5 pt-1">
+      <div className="max-w-[1600px] mx-auto space-y-2">
+        {/* HINT strip */}
+        <div className="bg-[#112230]/95 border border-[#25475A] rounded-xl px-3 py-1.5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="font-ui text-[11px] font-bold uppercase tracking-[0.14em] text-[#4CC9F0] shrink-0">
+              HINT
+            </span>
+            <p className="font-ui text-xs sm:text-[13px] font-medium text-[#E8F1F5]/90 truncate">
+              {contextHint}
+            </p>
+          </div>
+          {abilityMode.kind !== 'none' && (
+            <button
+              type="button"
+              onClick={() => onChangeAbilityMode({ kind: 'none' })}
+              className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FF4D5E]/15 border border-[#FF4D5E]/50 text-[#FF4D5E] font-ui text-[11px] font-bold cursor-pointer"
+            >
+              <X className="w-3 h-3" /> Cancel
+            </button>
+          )}
         </div>
 
-        {/* Fixed-height Action Bar (~60-64px, combined with hint ~80px) */}
-        <div
-          className="notebook-card rounded-xl px-3 py-1.5 h-[62px] flex items-center justify-between gap-3 border"
-          style={{ borderColor: 'var(--paper-border)' }}
-        >
-          {/* Left: Selected cell label + Notes toggle */}
-          <div className="flex items-center gap-2 shrink-0 min-w-[180px]">
-            <div className="flex flex-col leading-tight">
-              <span className="font-note text-[11px] opacity-70" style={{ color: 'var(--ink-pencil)' }}>
-                Selection
+        {/* DESKTOP ACTION ROW */}
+        <div className="hidden md:flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            {/* SELECTED coord readout */}
+            <div className="h-[50px] min-w-[84px] px-3 rounded-xl bg-[#112230] border border-[#25475A] flex flex-col justify-center">
+              <span className="font-ui text-[10px] font-bold uppercase tracking-[0.14em] text-[#7F9BAA] leading-none">
+                SELECTED
               </span>
-              <span className="font-coord text-sm font-bold" style={{ color: 'var(--ink-blue)' }}>
-                {selectedCells.length === 0
-                  ? 'None'
-                  : selectedCells.length === 1
-                    ? selectedCells[0]
-                    : `${selectedCells.length} cells`}
+              <span className="font-coord-mono text-xl font-bold text-[#3DF2A6] leading-tight mt-0.5">
+                {singleCell ?? (selectedCells.length > 1 ? `${selectedCells.length}×` : '—')}
               </span>
             </div>
+
+            {/* CALL button */}
+            <Button
+              variant="primary"
+              size="lg"
+              data-testid="call-it-btn"
+              disabled={!canCall}
+              onClick={onCallSelected}
+              title={callDisabledReason ?? 'Submit your coordinate call'}
+              className="min-w-[170px]"
+            >
+              {submitting ? 'CALLING...' : canCall ? callLabel : callDisabledReason ?? 'CALL IT!'}
+            </Button>
+          </div>
+
+          {/* 4 Ability Cards + Notes button */}
+          <div className="flex items-center gap-2 flex-1 justify-center">
+            {abilities.map((ab) => {
+              const disabled = !isMyTurn || !ab.availability.canUseNow || submitting;
+              const statusText = ab.isActive
+                ? 'ACTIVE'
+                : ab.availability.canUseNow && isMyTurn
+                  ? 'AVAILABLE'
+                  : getShortDisabledReason(ab.availability, isMyTurn);
+
+              return (
+                <button
+                  key={ab.id}
+                  type="button"
+                  data-testid={`ability-${ab.id}`}
+                  disabled={disabled && !ab.isActive}
+                  title={ab.tooltip}
+                  onClick={ab.onClick}
+                  className={`h-[50px] px-3 rounded-xl border flex items-center gap-2.5 transition-all select-none ${
+                    ab.isActive
+                      ? 'bg-[#17303F] border-[#FFB547] shadow-[0_0_14px_rgba(255,181,71,0.28)] cursor-pointer'
+                      : disabled
+                        ? 'bg-[#112230]/60 border-[#25475A]/60 opacity-55 cursor-not-allowed'
+                        : 'bg-[#112230] border-[#25475A] hover:border-[#3DF2A6]/60 hover:bg-[#17303F] cursor-pointer'
+                  }`}
+                >
+                  <span className="w-7 h-7 rounded-lg bg-[#0A1520]/80 border border-[#25475A] flex items-center justify-center shrink-0">
+                    {ab.renderIcon(disabled && !ab.isActive)}
+                  </span>
+                  <div className="flex flex-col items-start leading-none">
+                    <span className="font-ui text-xs font-bold text-[#E8F1F5]">
+                      {ab.name}
+                    </span>
+                    <span
+                      className="font-coord-mono text-[9px] font-bold uppercase tracking-wider mt-0.5"
+                      style={{
+                        color: ab.isActive
+                          ? '#FFB547'
+                          : ab.availability.canUseNow && isMyTurn
+                            ? '#3DF2A6'
+                            : '#7F9BAA',
+                      }}
+                    >
+                      {statusText}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
 
             <button
               type="button"
               data-testid="toggle-notes-btn"
               onClick={onToggleNotes}
-              title="Open pencil notes panel (N, right-click, or multi-select)"
-              className="h-9 px-2.5 rounded-lg border font-note text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors hover:bg-[var(--paper-card-alt)]"
-              style={{
-                borderColor: notesOpen ? 'var(--ink-blue)' : 'var(--paper-border)',
-                backgroundColor: notesOpen ? 'var(--highlight-cell)' : 'var(--paper-card)',
-                color: notesOpen ? 'var(--ink-blue)' : 'var(--ink-primary)',
-              }}
+              title="Toggle Pencil Notes (N)"
+              className={`h-[50px] px-3 rounded-xl border flex items-center gap-2 transition-all cursor-pointer ${
+                notesOpen
+                  ? 'bg-[#17303F] border-[#3DF2A6] text-[#3DF2A6]'
+                  : 'bg-[#112230] border-[#25475A] text-[#E8F1F5] hover:border-[#3DF2A6]/60'
+              }`}
             >
-              <NotebookPen className="w-3.5 h-3.5" />
-              Notes (N)
-            </button>
-          </div>
-
-          {/* Center: Primary Call it! CTA */}
-          <div className="flex items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              data-testid="call-it-btn"
-              disabled={!canCall}
-              onClick={onCallSelected}
-              className="h-11 px-5 rounded-xl font-hand text-2xl font-bold text-white shadow-md inline-flex items-center justify-center gap-2 cursor-pointer transition-transform active:scale-[0.99] disabled:opacity-45 disabled:cursor-not-allowed leading-none"
-              style={{ backgroundColor: 'var(--ink-red)' }}
-            >
-              <Crosshair className="w-5 h-5" />
-              {callLabel}
-            </button>
-
-            {callDisabledReason && (
-              <span
-                data-testid="call-disabled-reason"
-                className="font-note text-xs font-bold max-w-[170px] leading-tight"
-                style={{ color: 'var(--ink-pencil)' }}
-              >
-                {callDisabledReason}
+              <NotebookPen className="w-4 h-4" />
+              <span className="font-ui text-xs font-bold uppercase tracking-wider">
+                Notes
               </span>
-            )}
+            </button>
           </div>
 
-          {/* Right: 4 Ability Buttons */}
-          <div className="flex items-center gap-1.5 shrink-0">
-            {abilityMode.kind !== 'none' && (
-              <button
-                type="button"
-                onClick={() => onChangeAbilityMode({ kind: 'none' })}
-                title="Cancel current ability mode (Esc)"
-                className="h-11 px-2.5 rounded-lg border font-note text-xs font-bold inline-flex items-center gap-1 cursor-pointer hover:bg-[var(--paper-card-alt)]"
-                style={{ borderColor: 'var(--ink-red)', color: 'var(--ink-red)' }}
-              >
-                <X className="w-3.5 h-3.5" />
-                Cancel
-              </button>
-            )}
+          {/* Right stats */}
+          <div className="hidden lg:flex flex-col items-end justify-center shrink-0 text-right">
+            <span className="font-coord-mono text-[11px] uppercase tracking-wider text-[#7F9BAA]">
+              TURN {view.turnNumber}
+            </span>
+            <span className="font-ui text-xs font-semibold text-[#E8F1F5]">
+              {myCallsCount} calls · {myHitsCount} hits
+            </span>
+          </div>
+        </div>
 
-            {abilities.map((a) => {
-              const Icon = a.icon;
-              const { availability } = a;
-              const badgeText = !availability.enabledByRoom
-                ? 'Off'
-                : availability.used
-                  ? 'Used'
-                  : 'Available';
-              const disabled = !availability.canUseNow;
-              const disabledReason = disabled ? getShortDisabledReason(availability, isMyTurn) : null;
-
-              return (
-                <button
-                  key={a.id}
-                  type="button"
-                  data-testid={`ability-${a.id}`}
-                  disabled={disabled}
-                  onClick={a.onClick}
-                  title={disabledReason ? `${disabledReason} — ${a.tooltip}` : a.tooltip}
-                  className="h-11 px-2.5 rounded-lg border flex flex-col justify-center text-left transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed min-w-[96px]"
-                  style={{
-                    borderColor: a.isActive ? 'var(--ink-blue)' : 'var(--paper-border)',
-                    backgroundColor: a.isActive ? 'var(--highlight-cell)' : 'var(--paper-card)',
-                  }}
+        {/* MOBILE ACTION ROW (<768px): M4 (your turn) vs M5 (opponent turn) */}
+        <div className="md:hidden space-y-2">
+          {isMyTurn ? (
+            <>
+              <div className="flex items-stretch gap-2">
+                <div className="w-[76px] shrink-0 rounded-xl bg-[#112230] border border-[#25475A] px-2.5 py-1.5 flex flex-col justify-center">
+                  <span className="font-ui text-[9px] font-bold uppercase tracking-[0.12em] text-[#7F9BAA] leading-none">
+                    SELECTED
+                  </span>
+                  <span className="font-coord-mono text-lg font-bold text-[#3DF2A6] leading-tight">
+                    {singleCell ?? (selectedCells.length > 1 ? `${selectedCells.length}×` : '—')}
+                  </span>
+                </div>
+                <Button
+                  variant="primary"
+                  size="lg"
+                  data-testid="call-it-btn-mobile"
+                  disabled={!canCall}
+                  onClick={onCallSelected}
+                  className="flex-1"
                 >
-                  <div className="flex items-center justify-between gap-1.5 w-full">
-                    <span className="inline-flex items-center gap-1 font-note text-xs font-bold leading-none">
-                      <Icon className="w-3.5 h-3.5 shrink-0" style={{ color: a.isActive ? 'var(--ink-blue)' : 'var(--ink-primary)' }} />
-                      {a.name}
-                    </span>
-                    <span
-                      className="font-coord text-[9px] font-bold px-1 py-0.5 rounded leading-none"
-                      style={{
-                        backgroundColor:
-                          badgeText === 'Available'
-                            ? 'rgba(22, 101, 52, 0.14)'
-                            : badgeText === 'Used'
-                              ? 'rgba(198, 40, 40, 0.12)'
-                              : 'var(--paper-card-alt)',
-                        color:
-                          badgeText === 'Available'
-                            ? 'var(--ink-green)'
-                            : badgeText === 'Used'
-                              ? 'var(--ink-red)'
-                              : 'var(--ink-pencil)',
-                      }}
+                  {submitting
+                    ? 'CALLING...'
+                    : canCall
+                      ? callLabel
+                      : callDisabledReason ?? 'CALL IT!'}
+                </Button>
+              </div>
+
+              <div className="grid grid-cols-5 gap-1.5">
+                {abilities.map((ab) => {
+                  const disabled = !isMyTurn || !ab.availability.canUseNow || submitting;
+                  return (
+                    <button
+                      key={ab.id}
+                      type="button"
+                      disabled={disabled && !ab.isActive}
+                      onClick={ab.onClick}
+                      className={`rounded-xl border py-1.5 px-1 flex flex-col items-center justify-center gap-0.5 ${
+                        ab.isActive
+                          ? 'bg-[#17303F] border-[#FFB547]'
+                          : disabled
+                            ? 'bg-[#112230]/60 border-[#25475A]/60 opacity-45'
+                            : 'bg-[#112230] border-[#25475A]'
+                      }`}
                     >
-                      {badgeText}
-                    </span>
-                  </div>
-                  {disabledReason ? (
-                    <span className="font-note text-[10px] leading-none truncate opacity-80 mt-0.5">
-                      {disabledReason}
-                    </span>
-                  ) : (
-                    <span className="font-note text-[10px] leading-none opacity-65 mt-0.5">
-                      {a.isActive ? 'Active (Esc)' : 'Click to arm'}
-                    </span>
-                  )}
+                      {ab.renderIcon(disabled && !ab.isActive)}
+                      <span className="font-ui text-[10px] font-bold text-[#E8F1F5] leading-none">
+                        {ab.name}
+                      </span>
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={onToggleNotes}
+                  className={`rounded-xl border py-1.5 px-1 flex flex-col items-center justify-center gap-0.5 ${
+                    notesOpen
+                      ? 'bg-[#17303F] border-[#3DF2A6] text-[#3DF2A6]'
+                      : 'bg-[#112230] border-[#25475A] text-[#E8F1F5]'
+                  }`}
+                >
+                  <NotebookPen className="w-4 h-4" />
+                  <span className="font-ui text-[10px] font-bold leading-none">Notes</span>
                 </button>
-              );
-            })}
-          </div>
+              </div>
+            </>
+          ) : (
+            <Button variant="secondary" size="lg" disabled className="w-full">
+              WAIT FOR YOUR TURN
+            </Button>
+          )}
         </div>
       </div>
     </footer>

@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./theme.css";
 
 :root {
   --top-bar-h: 4rem;
@@ -50,10 +51,17 @@ body,
   padding: 0;
   height: 100dvh;
   overflow: hidden;
-  background-color: var(--paper-bg);
-  color: var(--ink-primary);
-  font-family: 'Patrick Hand', system-ui, -apple-system, sans-serif;
+  background-color: #0A1520;
+  color: #E8F1F5;
+  font-family: 'Rajdhani', system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
+}
+
+.tactical-bg {
+  background-color: #0A1520;
+  background-image:
+    radial-gradient(circle at 75% 25%, rgba(61, 242, 166, 0.06) 0%, transparent 50%),
+    radial-gradient(circle at 20% 80%, rgba(76, 201, 240, 0.05) 0%, transparent 45%);
 }
 
 .notebook-sheet {

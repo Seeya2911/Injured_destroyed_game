@@ -26,11 +26,19 @@ export interface GameNotice {
   clearSubmarineNotes?: boolean;
 }
 
-function resolveSocketUrl(): string {
-  const envUrl = (import.meta as unknown as { env?: Record<string, string | undefined> }).env
-    ?.VITE_SERVER_URL;
-  if (envUrl && envUrl.trim().length > 0) return envUrl.trim();
-  return window.location.origin;
+function createSocketConnection(): GameSocket {
+  const opts = {
+    transports: ['websocket', 'polling'] as ('websocket' | 'polling')[],
+    autoConnect: true,
+  };
+  const env = (
+    import.meta as unknown as { env?: { PROD?: boolean; VITE_SERVER_URL?: string } }
+  ).env;
+  if (env?.PROD) {
+    return io(opts);
+  }
+  const devUrl = env?.VITE_SERVER_URL?.trim() || 'http://localhost:3001';
+  return io(devUrl, opts);
 }
 
 export function useGameSocket() {
@@ -43,10 +51,7 @@ export function useGameSocket() {
   const noticeCounter = useRef(0);
 
   useEffect(() => {
-    const socket: GameSocket = io(resolveSocketUrl(), {
-      transports: ['websocket', 'polling'],
-      autoConnect: true,
-    });
+    const socket: GameSocket = createSocketConnection();
     socketRef.current = socket;
 
     const urlRoom = new URLSearchParams(window.location.search).get('room')?.trim().toUpperCase();

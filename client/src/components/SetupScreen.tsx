@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { Check, Copy, RotateCcw, Shuffle } from 'lucide-react';
 import {
   TOTAL_UNITS_PER_PLAYER,
-  UNIT_META,
   UNIT_ROSTER_COUNTS,
   UNIT_TYPES,
   randomizePlacements,
@@ -12,15 +11,22 @@ import {
   type UnitPlacementInput,
   type UnitType,
 } from '@injured-destroyed/shared';
-import { NotebookGrid } from './NotebookGrid';
-import { UnitIcon } from './UnitIcons';
+import { UNIT_COLORS, UnitIcon, getUnitLabel } from './UnitIcons';
 import { soundEngine } from '../utils/sound';
+import { Button, Grid, Panel } from './ui';
 
 interface SetupScreenProps {
   view: ClientGameView;
   onPlaceUnits: (placements: UnitPlacementInput[]) => Promise<{ ok: boolean; error?: string }>;
   onSetReady: (ready: boolean) => Promise<{ ok: boolean; error?: string }>;
 }
+
+const UNIT_ABILITY_SUBTITLE: Record<UnitType, string> = {
+  submarine: 'Can relocate once per game',
+  tank: 'Can scan a row or column',
+  firefighter: 'No special ability',
+  army: 'No special ability',
+};
 
 export function SetupScreen({ view, onPlaceUnits, onSetReady }: SetupScreenProps) {
   const [localPlacements, setLocalPlacements] = useState<UnitPlacementInput[]>(() =>
@@ -29,7 +35,6 @@ export function SetupScreen({ view, onPlaceUnits, onSetReady }: SetupScreenProps
   const [activeTrayType, setActiveTrayType] = useState<UnitType | null>('submarine');
   const [copied, setCopied] = useState(false);
 
-  // Sync if server resets placements on rematch
   useEffect(() => {
     if (view.fairGrid.units.length > 0 && localPlacements.length === 0) {
       setLocalPlacements(view.fairGrid.units.map((u) => ({ type: u.type, cell: u.cell })));
@@ -52,7 +57,12 @@ export function SetupScreen({ view, onPlaceUnits, onSetReady }: SetupScreenProps
     nextList: UnitPlacementInput[],
     current: UnitType | null
   ): UnitType | null => {
-    const nextCounts: Record<UnitType, number> = { submarine: 0, tank: 0, firefighter: 0, army: 0 };
+    const nextCounts: Record<UnitType, number> = {
+      submarine: 0,
+      tank: 0,
+      firefighter: 0,
+      army: 0,
+    };
     for (const p of nextList) nextCounts[p.type] += 1;
     if (current && UNIT_ROSTER_COUNTS[current] - nextCounts[current] > 0) return current;
     return UNIT_TYPES.find((t) => UNIT_ROSTER_COUNTS[t] - nextCounts[t] > 0) ?? null;
@@ -123,248 +133,217 @@ export function SetupScreen({ view, onPlaceUnits, onSetReady }: SetupScreenProps
 
   const handleReset = () => {
     if (view.yourReady) return;
-    soundEngine.playPenScribble();
     setLocalPlacements([]);
     setActiveTrayType('submarine');
+    soundEngine.playPenScribble();
   };
 
-  const handleCopyInvite = async () => {
-    const shareUrl = `${window.location.origin}/?room=${view.roomCode}`;
+  const handleCopyCode = async () => {
     try {
-      await navigator.clipboard.writeText(shareUrl);
+      const url = `${window.location.origin}?room=${view.roomCode}`;
+      await navigator.clipboard.writeText(url);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
+      setTimeout(() => setCopied(false), 1800);
     } catch {
-      window.prompt('Share this invite link:', shareUrl);
+      // ignore clipboard errors
     }
   };
 
-  const boardUnits: BoardUnit[] = localPlacements.map((p, idx) => ({
-    id: `${p.type}-${idx}`,
+  const previewUnits: BoardUnit[] = localPlacements.map((p, idx) => ({
+    id: `preview-${p.type}-${idx}`,
     type: p.type,
     cell: p.cell,
     alive: true,
   }));
 
-  const allPlaced = localPlacements.length === TOTAL_UNITS_PER_PLAYER;
-  const remainingTotal = TOTAL_UNITS_PER_PLAYER - localPlacements.length;
+  const placedCount = localPlacements.length;
+  const remainingCount = TOTAL_UNITS_PER_PLAYER - placedCount;
+  const allPlaced = placedCount === TOTAL_UNITS_PER_PLAYER;
+  const progressPct = Math.round((placedCount / TOTAL_UNITS_PER_PLAYER) * 100);
 
   return (
-    <div className="h-full min-h-0 max-w-6xl w-full mx-auto px-3 sm:pl-11 sm:pr-4 py-2 flex flex-col gap-2 overflow-hidden">
-      {/* Top Plain-Language Instruction & Room Strip */}
-      <div className="notebook-card rounded-xl px-4 py-2 flex items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
-          <p className="font-hand text-2xl font-bold leading-none truncate" style={{ color: 'var(--ink-blue)' }}>
-            Place all 8 units anywhere. Your opponent can&apos;t see them
+    <div className="h-full min-h-0 max-w-6xl w-full mx-auto px-3 sm:px-6 py-2.5 flex flex-col gap-2.5 overflow-y-auto md:overflow-hidden tactical-bg">
+      {/* Header */}
+      <div className="flex flex-wrap items-end justify-between gap-2 shrink-0">
+        <div>
+          <h1 className="font-display text-3xl sm:text-4xl lg:text-5xl tracking-[0.04em] text-[#E8F1F5] leading-none">
+            DEPLOY YOUR FORCES
+          </h1>
+          <p className="font-ui text-xs sm:text-sm text-[#7F9BAA] mt-0.5">
+            Place all 8 units anywhere on the grid. Your opponent can&apos;t see them.
           </p>
-          <span
-            data-testid="setup-progress-label"
-            className="font-coord text-xs font-bold px-2.5 py-0.5 rounded-full border shrink-0"
-            style={{
-              borderColor: allPlaced ? 'var(--ink-green)' : 'var(--ink-blue)',
-              backgroundColor: allPlaced ? 'rgba(22, 101, 52, 0.12)' : 'var(--highlight-cell)',
-              color: allPlaced ? 'var(--ink-green)' : 'var(--ink-blue)',
-            }}
-          >
-            {localPlacements.length} of {TOTAL_UNITS_PER_PLAYER} placed
-          </span>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          {!view.isBotMatch ? (
-            <>
-              <span className="font-coord text-xs font-bold px-2 py-1 rounded bg-[var(--paper-card-alt)]">
-                Room Code: <span style={{ color: 'var(--ink-blue)' }}>{view.roomCode}</span>
-              </span>
-              <button
-                type="button"
-                onClick={handleCopyInvite}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-note text-xs font-bold cursor-pointer hover:bg-[var(--paper-card-alt)]"
-                style={{ borderColor: 'var(--paper-border)' }}
-              >
-                {copied ? <Check className="w-3.5 h-3.5 text-green-600" /> : <Copy className="w-3.5 h-3.5" />}
-                {copied ? 'Copied!' : 'Copy Invite Link'}
-              </button>
-            </>
-          ) : (
-            <span
-              className="px-2.5 py-1 rounded-lg border font-note text-xs font-bold capitalize"
-              style={{
-                borderColor: 'var(--ink-green)',
-                color: 'var(--ink-green)',
-                backgroundColor: 'rgba(22, 101, 52, 0.1)',
-              }}
-            >
-              Solo vs {view.botDifficulty} Bot
-            </span>
-          )}
-        </div>
+        {!view.isBotMatch && (
+          <button
+            type="button"
+            onClick={handleCopyCode}
+            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#112230] border border-[#25475A] hover:border-[#3DF2A6]/60 font-coord-mono text-xs text-[#E8F1F5] cursor-pointer"
+          >
+            <span className="text-[#7F9BAA]">INVITE:</span>
+            <span className="text-[#3DF2A6] font-bold">{view.roomCode}</span>
+            {copied ? (
+              <Check className="w-3.5 h-3.5 text-[#3DF2A6]" />
+            ) : (
+              <Copy className="w-3.5 h-3.5 text-[#7F9BAA]" />
+            )}
+          </button>
+        )}
       </div>
 
-      {/* Main Single-Screen Setup Split */}
-      <div className="flex-1 min-h-0 flex gap-3 items-stretch overflow-hidden">
-        <div className="flex-1 min-w-0 min-h-0 h-full">
-          <NotebookGrid
-            title="Fair Grid — Secret Unit Placement"
-            subtitle={
-              activeTrayType && remainingFor(activeTrayType) > 0
-                ? `Selected ${UNIT_META[activeTrayType].label}: click any cell to place it, or drag units onto cells.`
-                : 'Drag or click any placed unit to move it.'
-            }
+      {/* Main 2-column layout */}
+      <div className="flex-1 min-h-0 flex flex-col md:flex-row gap-4 items-stretch">
+        {/* Left: Placement Grid + Tip */}
+        <div className="flex-[1.35] min-w-0 min-h-0 flex flex-col gap-2">
+          <Grid
             mode="setup"
-            heightReservePx={195}
-            units={boardUnits}
+            units={previewUnits}
             draggableUnits={!view.yourReady}
-            onCellClick={handleCellClick}
+            onCellClick={(cell) => handleCellClick(cell)}
             onCellDrop={handleCellDrop}
+            enablePinchZoom
+            className="flex-1 min-h-0"
           />
+
+          <div className="hidden md:flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-[#112230]/90 border border-[#25475A] shrink-0">
+            <span className="font-coord-mono text-[10px] font-bold uppercase tracking-widest text-[#4CC9F0]">
+              TIP
+            </span>
+            <span className="font-ui text-xs text-[#7F9BAA]">
+              Units can touch each other. Spread out to make the clues harder to read.
+            </span>
+          </div>
         </div>
 
-        {/* Unit Tray & Ready Controls */}
-        <aside className="w-[330px] shrink-0 notebook-card rounded-xl p-3 flex flex-col justify-between gap-2 overflow-hidden">
-          <div className="space-y-2">
-            <div className="flex items-center justify-between pb-1 border-b border-[var(--paper-border)]">
-              <h2 className="font-hand text-2xl font-bold leading-none">Unit Tray</h2>
-              <span className="font-note text-xs font-bold" style={{ color: 'var(--ink-pencil)' }}>
-                {remainingTotal > 0 ? `Place your remaining ${remainingTotal} units` : 'All 8 placed!'}
-              </span>
+        {/* Right: Unit Tray Panel */}
+        <Panel className="md:w-[340px] lg:w-[370px] shrink-0 p-4 flex flex-col justify-between gap-3">
+          <div className="space-y-3">
+            <div className="hidden md:block font-display text-2xl tracking-[0.06em] text-[#FFB547] leading-none">
+              UNIT TRAY
             </div>
 
-            <div className="space-y-1.5">
+            {/* Desktop vertical list / Mobile 4-col grid */}
+            <div className="grid grid-cols-4 md:grid-cols-1 gap-2">
               {UNIT_TYPES.map((t) => {
-                const rem = remainingFor(t);
-                const meta = UNIT_META[t];
-                const isSelected = activeTrayType === t && rem > 0;
+                const count = countsPlaced[t];
+                const max = UNIT_ROSTER_COUNTS[t];
+                const isSelected = activeTrayType === t && remainingFor(t) > 0;
+                const color = UNIT_COLORS[t];
+
                 return (
-                  <div
+                  <button
                     key={t}
-                    draggable={!view.yourReady && rem > 0}
-                    onDragStart={(e) => {
-                      if (view.yourReady || rem <= 0) return;
-                      const payload = JSON.stringify({ unitType: t });
-                      e.dataTransfer.setData('application/json', payload);
-                      e.dataTransfer.setData('text/plain', payload);
-                      e.dataTransfer.effectAllowed = 'copyMove';
-                      setActiveTrayType(t);
-                    }}
-                    onClick={() => {
-                      if (!view.yourReady && rem > 0) setActiveTrayType(t);
-                    }}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if ((e.key === 'Enter' || e.key === ' ') && !view.yourReady && rem > 0) {
-                        e.preventDefault();
-                        setActiveTrayType(t);
-                      }
-                    }}
-                    className={`flex items-center justify-between p-2 rounded-xl border-2 transition-all cursor-pointer select-none ${
-                      isSelected ? 'ring-2 ring-[var(--ink-blue)]/30' : ''
+                    type="button"
+                    disabled={view.yourReady || remainingFor(t) <= 0}
+                    onClick={() => setActiveTrayType(t)}
+                    className={`rounded-xl border p-2 md:px-3 md:py-2.5 flex flex-col md:flex-row items-center md:justify-between gap-1.5 md:gap-3 text-center md:text-left transition-all cursor-pointer disabled:cursor-default ${
+                      isSelected
+                        ? 'border-[#3DF2A6] bg-[#17303F] shadow-[0_0_16px_rgba(61,242,166,0.22)]'
+                        : 'border-[#25475A] bg-[#0A1520]/60 hover:border-[#3DF2A6]/40'
                     }`}
-                    style={{
-                      borderColor: isSelected ? 'var(--ink-blue)' : 'var(--paper-border)',
-                      backgroundColor: isSelected ? 'var(--highlight-cell)' : 'var(--paper-card)',
-                      opacity: rem === 0 ? 0.5 : 1,
-                    }}
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="flex flex-col md:flex-row items-center gap-1.5 md:gap-3 min-w-0">
                       <span
-                        className="w-8 h-8 rounded-full border-2 flex items-center justify-center shrink-0"
+                        className="w-9 h-9 rounded-lg border flex items-center justify-center shrink-0"
                         style={{
-                          borderColor: isSelected ? 'var(--ink-blue)' : 'var(--paper-border)',
-                          backgroundColor: 'var(--paper-card)',
+                          borderColor: `${color}55`,
+                          backgroundColor: `${color}15`,
                         }}
                       >
-                        <UnitIcon
-                          type={t}
-                          className="w-5 h-5"
-                          style={{ color: isSelected ? 'var(--ink-blue)' : 'var(--ink-primary)' }}
-                        />
+                        <UnitIcon type={t} className="w-5 h-5" style={{ color }} />
                       </span>
                       <div className="min-w-0">
-                        <div className="font-note font-bold text-sm leading-tight truncate">
-                          {meta.label}
-                          {isSelected && <span className="ml-1.5 text-[10px]" style={{ color: 'var(--ink-blue)' }}>(Selected)</span>}
+                        <div className="font-ui text-xs md:text-sm font-bold text-[#E8F1F5] leading-tight truncate">
+                          {getUnitLabel(t)}
                         </div>
-                        <div className="font-note text-[11px] opacity-75 truncate">
-                          {meta.abilityName ? meta.abilityName : 'Standard 1-cell unit'}
+                        <div
+                          className={`hidden md:block font-ui text-xs leading-tight ${
+                            isSelected ? 'text-[#3DF2A6]' : 'text-[#7F9BAA]'
+                          }`}
+                        >
+                          {isSelected ? 'Selected: click a cell to place it' : UNIT_ABILITY_SUBTITLE[t]}
                         </div>
                       </div>
                     </div>
-                    <span className="font-coord text-xs font-bold px-2 py-0.5 rounded bg-[var(--paper-card-alt)] shrink-0">
-                      &times;{rem}
-                    </span>
-                  </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="hidden md:flex items-center gap-1">
+                        {Array.from({ length: max }, (_, idx) => (
+                          <span
+                            key={idx}
+                            className="w-2.5 h-2.5 rounded-full border"
+                            style={{
+                              borderColor: color,
+                              backgroundColor: idx < count ? color : 'transparent',
+                            }}
+                          />
+                        ))}
+                      </span>
+                      <span className="font-coord-mono text-[11px] md:text-xs text-[#7F9BAA]">
+                        {count}/{max}
+                      </span>
+                    </div>
+                  </button>
                 );
               })}
             </div>
           </div>
 
-          <div className="space-y-2 shrink-0">
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                disabled={view.yourReady}
-                onClick={handleRandomize}
-                className="py-1.5 px-2.5 rounded-xl border font-note font-bold text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer hover:bg-[var(--paper-card-alt)] disabled:opacity-45"
-                style={{ borderColor: 'var(--paper-border)' }}
-              >
-                <Shuffle className="w-4 h-4" /> Randomize
-              </button>
-              <button
-                type="button"
-                disabled={view.yourReady}
-                onClick={handleReset}
-                className="py-1.5 px-2.5 rounded-xl border font-note font-bold text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer hover:bg-[var(--paper-card-alt)] disabled:opacity-45"
-                style={{ borderColor: 'var(--paper-border)' }}
-              >
-                <RotateCcw className="w-4 h-4" /> Reset
-              </button>
+          {/* Progress & Actions */}
+          <div className="space-y-2.5">
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-xs font-ui font-bold">
+                <span className="text-[#E8F1F5]">{placedCount} of 8 placed</span>
+                {view.opponentJoined && (
+                  <span className="text-[#4CC9F0]">
+                    {view.opponentReady ? 'Opponent ready' : 'Opponent placing...'}
+                  </span>
+                )}
+              </div>
+              <div className="w-full h-1.5 rounded-full bg-[#0A1520] border border-[#25475A] overflow-hidden">
+                <div
+                  className="h-full bg-[#3DF2A6] transition-all duration-200"
+                  style={{ width: `${progressPct}%` }}
+                />
+              </div>
             </div>
 
-            {!view.yourReady ? (
-              <button
-                type="button"
-                disabled={!allPlaced || !view.opponentJoined}
-                onClick={async () => {
-                  const placed = await onPlaceUnits(localPlacements);
-                  if (placed.ok) {
-                    await onSetReady(true);
-                  }
-                }}
-                className="w-full py-2.5 rounded-xl font-hand text-2xl font-bold text-white cursor-pointer transition-transform active:scale-[0.99] disabled:opacity-45 leading-none"
-                style={{ backgroundColor: 'var(--ink-green)' }}
+            <div className="grid grid-cols-2 gap-2">
+              <Button
+                variant="secondary"
+                size="md"
+                data-testid="randomize-btn"
+                disabled={view.yourReady}
+                onClick={handleRandomize}
               >
-                {!view.opponentJoined
-                  ? 'Waiting for Opponent...'
-                  : allPlaced
-                    ? 'Ready for Battle!'
-                    : `Place ${remainingTotal} More`}
-              </button>
-            ) : (
-              <div className="space-y-1.5">
-                <div
-                  className="py-2 px-3 rounded-xl border text-center font-note text-sm font-bold"
-                  style={{
-                    borderColor: 'var(--ink-green)',
-                    backgroundColor: 'rgba(22, 101, 52, 0.1)',
-                    color: 'var(--ink-green)',
-                  }}
-                >
-                  Locked in! Waiting for opponent...
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onSetReady(false)}
-                  className="w-full py-1.5 rounded-xl border font-note text-xs cursor-pointer"
-                  style={{ borderColor: 'var(--paper-border)', color: 'var(--ink-pencil)' }}
-                >
-                  Cancel Ready &amp; Edit Board
-                </button>
-              </div>
-            )}
+                <Shuffle className="w-3.5 h-3.5" /> RANDOMIZE
+              </Button>
+              <Button
+                variant="secondary"
+                size="md"
+                disabled={view.yourReady}
+                onClick={handleReset}
+              >
+                <RotateCcw className="w-3.5 h-3.5" /> RESET
+              </Button>
+            </div>
+
+            <Button
+              variant="primary"
+              size="lg"
+              data-testid="ready-btn"
+              disabled={!allPlaced}
+              onClick={() => void onSetReady(!view.yourReady)}
+              className="w-full"
+            >
+              {view.yourReady
+                ? 'READY ✓ (CLICK TO EDIT)'
+                : allPlaced
+                  ? 'READY FOR BATTLE'
+                  : `READY · PLACE ${remainingCount} MORE`}
+            </Button>
           </div>
-        </aside>
+        </Panel>
       </div>
     </div>
   );

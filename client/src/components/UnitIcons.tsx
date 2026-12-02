@@ -1,6 +1,13 @@
 import type { CSSProperties } from 'react';
 import { UNIT_META, type UnitType } from '@injured-destroyed/shared';
 
+export const UNIT_COLORS: Record<UnitType, string> = {
+  submarine: '#4CC9F0',
+  tank: '#B8E04A',
+  firefighter: '#FF7A45',
+  army: '#F5C84C',
+};
+
 interface IconProps {
   className?: string;
   style?: CSSProperties;
@@ -11,25 +18,30 @@ export function SubmarineIcon({ className = 'w-5 h-5', style }: IconProps) {
     <svg
       viewBox="0 0 24 24"
       fill="none"
-      stroke="currentColor"
-      strokeWidth="1.9"
-      strokeLinecap="round"
-      strokeLinejoin="round"
       className={className}
-      style={style}
+      style={{ color: UNIT_COLORS.submarine, ...style }}
       aria-hidden="true"
     >
-      {/* Periscope + conning tower */}
-      <path d="M12 5v2.5M12 5h2.2" />
-      <path d="M9 11V8.2c0-.4.3-.7.7-.7h3.6c.4 0 .7.3.7.7V11" />
-      {/* Hull */}
-      <path d="M4.5 14c0-2 2.4-3.2 7.5-3.2s7.5 1.2 7.5 3.2-2.4 3.2-7.5 3.2S4.5 16 4.5 14Z" />
-      {/* Propeller */}
-      <path d="M3 12v4M4.5 14H3" />
+      {/* Periscope */}
+      <path
+        d="M13 8.8V5.6c0-.45.35-.8.8-.8H16.5"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      {/* Conning tower */}
+      <path
+        d="M10.2 11.4V9.2c0-.7.55-1.2 1.25-1.2h2.3c.7 0 1.25.5 1.25 1.2v2.2H10.2Z"
+        fill="currentColor"
+      />
+      {/* Propeller / tail fin */}
+      <rect x="2.2" y="12.2" width="2.4" height="3.8" rx="1" fill="currentColor" />
+      {/* Main hull */}
+      <rect x="4.2" y="10.8" width="17.3" height="6.6" rx="3.3" fill="currentColor" />
       {/* Portholes */}
-      <circle cx="9.5" cy="14" r="0.9" fill="currentColor" stroke="none" />
-      <circle cx="13" cy="14" r="0.9" fill="currentColor" stroke="none" />
-      <circle cx="16.2" cy="14" r="0.9" fill="currentColor" stroke="none" />
+      <circle cx="10" cy="14.1" r="1.15" fill="#0A1520" />
+      <circle cx="13.6" cy="14.1" r="1.15" fill="#0A1520" />
     </svg>
   );
 }
@@ -39,23 +51,24 @@ export function TankIcon({ className = 'w-5 h-5', style }: IconProps) {
     <svg
       viewBox="0 0 24 24"
       fill="none"
-      stroke="currentColor"
-      strokeWidth="1.9"
-      strokeLinecap="round"
-      strokeLinejoin="round"
       className={className}
-      style={style}
+      style={{ color: UNIT_COLORS.tank, ...style }}
       aria-hidden="true"
     >
-      {/* Cannon barrel */}
-      <path d="M15 9.5h6.5" />
+      {/* Gun barrel */}
+      <rect x="15.2" y="8.2" width="6.6" height="1.7" rx="0.85" fill="currentColor" />
       {/* Turret */}
-      <path d="M7.5 12V8.8c0-.5.4-.8.9-.8h5.2c.6 0 1 .4 1.2.9L15.4 12" />
-      {/* Treads */}
-      <rect x="3" y="12.5" width="17" height="5.5" rx="2.75" />
-      <circle cx="6.5" cy="15.25" r="1" fill="currentColor" stroke="none" />
-      <circle cx="11.5" cy="15.25" r="1" fill="currentColor" stroke="none" />
-      <circle cx="16.5" cy="15.25" r="1" fill="currentColor" stroke="none" />
+      <path
+        d="M8.3 11.2 9.1 7.8c.15-.5.55-.8 1.05-.8h4.5c.5 0 .9.3 1.05.8l.7 3.4H8.3Z"
+        fill="currentColor"
+      />
+      {/* Sloped upper hull */}
+      <path
+        d="M4.6 13.8 7.1 10.9h9.8l2.5 2.9H4.6Z"
+        fill="currentColor"
+      />
+      {/* Treads / base */}
+      <rect x="2.5" y="13.4" width="19" height="5.8" rx="2.9" fill="currentColor" />
     </svg>
   );
 }
@@ -65,22 +78,25 @@ export function FirefighterIcon({ className = 'w-5 h-5', style }: IconProps) {
     <svg
       viewBox="0 0 24 24"
       fill="none"
-      stroke="currentColor"
-      strokeWidth="1.9"
-      strokeLinecap="round"
-      strokeLinejoin="round"
       className={className}
-      style={style}
+      style={{ color: UNIT_COLORS.firefighter, ...style }}
       aria-hidden="true"
     >
-      {/* Flame crest inside classic firefighter helmet */}
-      <path d="M5.5 15c0-4.2 2.8-7.5 6.5-7.5S18.5 10.8 18.5 15" />
-      {/* Brim curving lower at rear */}
-      <path d="M3.5 15.2c2.5 1.1 5.4 1.5 8.5 1.5 3.6 0 6.5-.5 8.5-1.5" />
-      {/* Front badge shield */}
-      <path d="M10.3 10.2h3.4v2.6c0 1.2-.8 2-1.7 2.4-.9-.4-1.7-1.2-1.7-2.4v-2.6Z" />
-      {/* Top comb ridge */}
-      <path d="M12 4.5v3" />
+      {/* Swept-wing jet plane angled top-right */}
+      <path
+        d="M19.6 4.4c-.9.3-3.1 1.4-4.7 3L12.6 9.7 5.8 7.6 4.2 9.2l5.6 3.2-2.6 2.6-2.8-.6-1.2 1.2 3.1 1.7 1.7 3.1 1.2-1.2-.6-2.8 2.6-2.6 3.2 5.6 1.6-1.6-2.1-6.8 2.3-2.3c1.6-1.6 2.7-3.8 3-4.7Z"
+        fill="currentColor"
+      />
+      {/* Dark cockpit canopy */}
+      <ellipse
+        cx="15.3"
+        cy="8.7"
+        rx="1.8"
+        ry="0.85"
+        transform="rotate(-45 15.3 8.7)"
+        fill="#0A1520"
+        fillOpacity="0.65"
+      />
     </svg>
   );
 }
@@ -90,18 +106,37 @@ export function ArmyIcon({ className = 'w-5 h-5', style }: IconProps) {
     <svg
       viewBox="0 0 24 24"
       fill="none"
-      stroke="currentColor"
-      strokeWidth="1.9"
-      strokeLinecap="round"
-      strokeLinejoin="round"
       className={className}
-      style={style}
+      style={{ color: UNIT_COLORS.army, ...style }}
       aria-hidden="true"
     >
-      {/* Shield + military chevron & star emblem */}
-      <path d="M12 3.5 19 6.2v5.4c0 4.4-2.9 7.8-7 9-4.1-1.2-7-4.6-7-9V6.2L12 3.5Z" />
-      <path d="M8.5 13.5 12 10.5l3.5 3" />
-      <path d="M8.5 16.5 12 13.5l3.5 3" />
+      {/* Shaded face */}
+      <path
+        d="M8.3 11.2h7.4v2.9c0 2.1-1.65 3.8-3.7 3.8s-3.7-1.7-3.7-3.8v-2.9Z"
+        fill="currentColor"
+        fillOpacity="0.55"
+      />
+      {/* Eyes */}
+      <rect x="9.9" y="12.6" width="1.25" height="1.25" rx="0.2" fill="#0A1520" />
+      <rect x="12.85" y="12.6" width="1.25" height="1.25" rx="0.2" fill="#0A1520" />
+      {/* Helmet dome */}
+      <path
+        d="M6.4 10c0-3.3 2.5-6 5.6-6s5.6 2.7 5.6 6H6.4Z"
+        fill="currentColor"
+      />
+      {/* Helmet brim */}
+      <rect x="5" y="9.4" width="14" height="2" rx="1" fill="currentColor" />
+      {/* Star emblem on helmet */}
+      <path
+        d="m12 5.2.62 1.26 1.38.2-1 .97.24 1.37L12 8.35 10.76 9l.24-1.37-1-.97 1.38-.2L12 5.2Z"
+        fill="#0A1520"
+        fillOpacity="0.72"
+      />
+      {/* Collar & shoulders */}
+      <path
+        d="M4.6 21c.35-2.65 2.4-4.3 5-4.6L12 18.8l2.4-2.4c2.6.3 4.65 1.95 5 4.6H4.6Z"
+        fill="currentColor"
+      />
     </svg>
   );
 }
@@ -133,11 +168,13 @@ export function DecoyMaskIcon({ className = 'w-5 h-5', style }: IconProps) {
       strokeLinecap="round"
       strokeLinejoin="round"
       className={className}
-      style={style}
+      style={{ color: UNIT_COLORS.submarine, ...style }}
       aria-hidden="true"
     >
-      <path d="M4 9c3.5-2 6.5-2 8-1 1.5-1 4.5-1 8 1-1 5.5-3.8 8-8 8s-7-2.5-8-8Z" />
-      <path d="M8.5 11.5h2M13.5 11.5h2" />
+      <circle cx="9.5" cy="12" r="4.2" />
+      <path d="M13.5 8.5c2 .6 3.5 2 3.5 3.5s-1.5 2.9-3.5 3.5" strokeDasharray="2 2" />
+      <path d="M16.5 6.8c2.6 1.1 4.2 3 4.2 5.2s-1.6 4.1-4.2 5.2" strokeDasharray="2 2" />
+      <circle cx="9.5" cy="12" r="1.4" fill="currentColor" stroke="none" />
     </svg>
   );
 }
@@ -145,4 +182,3 @@ export function DecoyMaskIcon({ className = 'w-5 h-5', style }: IconProps) {
 export function getUnitLabel(type: UnitType): string {
   return UNIT_META[type].label;
 }
-

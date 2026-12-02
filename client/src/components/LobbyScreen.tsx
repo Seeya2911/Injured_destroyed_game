@@ -1,12 +1,12 @@
-import { useState } from 'react';
-import { Bot, Clock, HelpCircle, Play, Sparkles, Users } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Bot, Clock, HelpCircle, Volume2, VolumeX } from 'lucide-react';
 import {
-  CLASSIC_ROOM_SETTINGS,
   DEFAULT_ROOM_SETTINGS,
   type BotDifficulty,
   type RoomSettings,
 } from '@injured-destroyed/shared';
-import { ArmyIcon, FirefighterIcon, SubmarineIcon, TankIcon } from './UnitIcons';
+import { DecoyMaskIcon, SubmarineIcon, TankIcon } from './UnitIcons';
+import { Button, Panel, Stamp, Toggle } from './ui';
 
 interface LobbyScreenProps {
   connected: boolean;
@@ -26,21 +26,23 @@ export function LobbyScreen({
   onJoinRoom,
   onOpenTutorial,
 }: LobbyScreenProps) {
+  const [screen, setScreen] = useState<'title' | 'lobby'>(
+    initialRoomCode ? 'lobby' : 'title'
+  );
   const [settings, setSettings] = useState<RoomSettings>(DEFAULT_ROOM_SETTINGS);
-  const [botDifficulty, setBotDifficulty] = useState<BotDifficulty>('tactical');
-  const [joinCode, setJoinCode] = useState(initialRoomCode);
+  const [botDifficulty] = useState<BotDifficulty>('tactical');
+  const [joinCode, setJoinCode] = useState(initialRoomCode.toUpperCase().slice(0, 5));
   const [busy, setBusy] = useState(false);
-
-  const isClassic =
-    !settings.submarineRelocate &&
-    !settings.tankScan &&
-    !settings.mine &&
-    !settings.decoy;
+  const [soundHint, setSoundHint] = useState(false);
+  const codeInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleCreate = async (vsBot = false) => {
     setBusy(true);
     try {
-      await onCreateRoom(settings, vsBot ? { vsBot: true, botDifficulty } : undefined);
+      await onCreateRoom(
+        settings,
+        vsBot ? { vsBot: true, botDifficulty } : undefined
+      );
     } finally {
       setBusy(false);
     }
@@ -57,228 +59,411 @@ export function LobbyScreen({
     }
   };
 
+  if (screen === 'title') {
+    return (
+      <div className="relative h-full w-full overflow-y-auto md:overflow-hidden bg-[#0A1520] flex items-center justify-center px-5 py-6">
+        {/* Ambient radial glow + concentric radar rings */}
+        <div
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background:
+              'radial-gradient(circle at 68% 48%, rgba(61,242,166,0.12) 0%, rgba(10,21,32,0) 58%)',
+          }}
+          aria-hidden="true"
+        />
+        <div
+          className="pointer-events-none absolute right-[8%] top-1/2 -translate-y-1/2 w-[560px] h-[560px] rounded-full border border-[#3DF2A6]/10 hidden md:block"
+          aria-hidden="true"
+        />
+        <div
+          className="pointer-events-none absolute right-[2%] top-1/2 -translate-y-1/2 w-[740px] h-[740px] rounded-full border border-[#3DF2A6]/6 hidden md:block"
+          aria-hidden="true"
+        />
+
+        <div className="relative z-10 max-w-6xl w-full grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-12 items-center">
+          {/* Preview Grid + Stamps (Top on mobile, Right on desktop) */}
+          <div className="order-1 md:order-2 flex items-center justify-center">
+            <div className="relative w-full max-w-[340px] sm:max-w-[420px] bg-[#112230]/90 border border-[#25475A] rounded-2xl p-3 sm:p-4 shadow-[0_20px_50px_rgba(0,0,0,0.55)]">
+              <div className="absolute -top-4 left-6 z-20">
+                <Stamp text="ARMY INJURED" tone="amber" size="sm" tilt="left" />
+              </div>
+              <div className="grid grid-cols-12 gap-1">
+                {Array.from({ length: 120 }, (_, i) => {
+                  const isMiss = i === 14 || i === 55 || i === 99;
+                  const isDestroyed = i === 42;
+                  const isInjured = i === 31 || i === 41 || i === 54;
+                  const isSelected = i === 79;
+                  return (
+                    <div
+                      key={i}
+                      className={`aspect-square rounded-[3px] border flex items-center justify-center text-[9px] ${
+                        isSelected
+                          ? 'border-2 border-dashed border-[#3DF2A6] bg-[#3DF2A6]/15 shadow-[0_0_8px_rgba(61,242,166,0.4)]'
+                          : isDestroyed
+                            ? 'border-[#FF4D5E] bg-[#FF4D5E]/20'
+                            : 'border-[#25475A]/80 bg-[#0A1520]/60'
+                      }`}
+                    >
+                      {isMiss && <span className="text-[#7F9BAA]/60 font-bold">×</span>}
+                      {isDestroyed && (
+                        <span className="w-2.5 h-2.5 rounded-full border-2 border-[#FF4D5E] bg-[#B8E04A]/70" />
+                      )}
+                      {isInjured && (
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#FFB547]" />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="absolute -bottom-4 right-8 z-20">
+                <Stamp text="TANK DESTROYED!" tone="red" size="sm" tilt="left" />
+              </div>
+            </div>
+          </div>
+
+          {/* Left / Bottom Hero Copy & CTAs */}
+          <div className="order-2 md:order-1 flex flex-col items-center md:items-start text-center md:text-left space-y-4">
+            <span className="font-coord-mono text-xs uppercase tracking-[0.22em] text-[#3DF2A6]">
+              A GAME OF HIDDEN FORCES
+            </span>
+
+            <h1 className="font-display leading-[0.88] tracking-[0.03em]">
+              <span className="block text-6xl sm:text-7xl lg:text-8xl text-[#E8F1F5]">
+                INJURED
+              </span>
+              <span className="block text-4xl sm:text-5xl lg:text-6xl text-[#FFB547] mt-1">
+                &amp; DESTROYED
+              </span>
+            </h1>
+
+            <p className="font-ui text-base sm:text-lg text-[#7F9BAA] max-w-md leading-snug">
+              Hide your forces. Read the clues. Hunt down the enemy before they find you.
+            </p>
+
+            <div className="w-full max-w-sm space-y-2.5 pt-2">
+              <Button
+                variant="primary"
+                size="lg"
+                className="w-full"
+                onClick={() => setScreen('lobby')}
+              >
+                PLAY ONLINE
+              </Button>
+              <Button
+                variant="secondary"
+                size="lg"
+                className="w-full"
+                onClick={() => {
+                  setScreen('lobby');
+                  setTimeout(() => codeInputRef.current?.focus(), 80);
+                }}
+              >
+                JOIN WITH CODE
+              </Button>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <Button
+                  variant="secondary"
+                  size="md"
+                  onClick={onOpenTutorial}
+                >
+                  <HelpCircle className="w-4 h-4" /> HOW TO PLAY
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="md"
+                  onClick={() => setSoundHint((s) => !s)}
+                >
+                  {soundHint ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                  SETTINGS
+                </Button>
+              </div>
+              {soundHint && (
+                <p className="font-ui text-xs text-[#7F9BAA] text-center">
+                  Audio &amp; match rules can be configured in the Lobby and Top Bar.
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-1.5 pt-2 max-w-md">
+              <div className="font-coord-mono text-[11px] text-[#7F9BAA]">
+                Free to play · No account needed · Play with a friend via a room code
+              </div>
+              <details className="group text-left">
+                <summary className="font-ui text-xs font-bold text-[#4CC9F0] cursor-pointer select-none list-none inline-flex items-center gap-1 hover:underline">
+                  How to play (5 quick rules)
+                </summary>
+                <ol className="mt-1.5 space-y-0.5 font-ui text-xs text-[#7F9BAA] list-decimal list-inside leading-snug">
+                  <li>Hide 8 units (2 Submarines, 2 Tanks, 2 Firefighters, 2 Armies) on your 12×10 grid.</li>
+                  <li>Take turns calling coordinates on Enemy Waters.</li>
+                  <li>&ldquo;Injured&rdquo; means a matching unit is in the 8 surrounding cells; &ldquo;Nothing&rdquo; means all 8 are clear.</li>
+                  <li>Direct hits destroy the unit and grant an immediate Extra Turn.</li>
+                  <li>Use Relocate, Scan, Mines, and Decoys—destroy all 8 enemy units first to win.</li>
+                </ol>
+              </details>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const ruleRows: Array<{
+    key: 'submarineRelocate' | 'tankScan' | 'mine' | 'decoy';
+    title: string;
+    desc: string;
+    color: string;
+    icon: React.ReactNode;
+  }> = [
+    {
+      key: 'submarineRelocate',
+      title: 'Submarine Relocate',
+      desc: 'Move a submarine one cell, once per game',
+      color: '#4CC9F0',
+      icon: <SubmarineIcon className="w-5 h-5" style={{ color: '#4CC9F0' }} />,
+    },
+    {
+      key: 'tankScan',
+      title: 'Tank Scan',
+      desc: 'Scan a whole row or column, once per game',
+      color: '#B8E04A',
+      icon: <TankIcon className="w-5 h-5" style={{ color: '#B8E04A' }} />,
+    },
+    {
+      key: 'mine',
+      title: 'Mine',
+      desc: 'Trap a cell. Whoever calls it skips a turn',
+      color: '#FF4D5E',
+      icon: (
+        <svg viewBox="0 0 24 24" className="w-4 h-4 text-[#FF4D5E]" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+          <circle cx="12" cy="12" r="4" fill="currentColor" />
+          <path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.2 2.2M16.2 16.2l2.2 2.2M18.4 5.6l-2.2 2.2M7.8 16.2l-2.2 2.2" />
+        </svg>
+      ),
+    },
+    {
+      key: 'decoy',
+      title: 'Decoy',
+      desc: 'Place a fake unit that gives false clues',
+      color: '#4CC9F0',
+      icon: <DecoyMaskIcon className="w-4 h-4" style={{ color: '#4CC9F0' }} />,
+    },
+  ];
+
+  const chars = Array.from({ length: 5 }, (_, i) => joinCode[i] ?? '');
+
   return (
-    <div className="h-full min-h-0 max-w-5xl w-full mx-auto px-4 sm:pl-12 sm:pr-4 py-2 flex flex-col justify-center gap-3 overflow-hidden">
-      {/* Compact Hero */}
-      <div className="text-center space-y-1 shrink-0">
-        <div className="flex items-center justify-center gap-2 flex-wrap">
+    <div className="h-full w-full overflow-y-auto md:overflow-hidden tactical-bg flex flex-col">
+      {/* Lobby Top Header */}
+      <header className="shrink-0 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-4 pb-2 flex items-center justify-between">
+        <button
+          type="button"
+          onClick={() => setScreen('title')}
+          className="font-display text-2xl tracking-[0.06em] text-[#E8F1F5] hover:opacity-85 cursor-pointer"
+        >
+          INJURED <span className="text-[#FFB547]">&amp;</span> DESTROYED
+        </button>
+
+        <div className="inline-flex items-center gap-2.5 px-3 py-1 rounded-full bg-[#112230] border border-[#25475A]">
           <span
-            className="font-coord text-[11px] uppercase tracking-widest px-2.5 py-0.5 rounded-full border"
-            style={{ borderColor: 'var(--ink-red)', color: 'var(--ink-red)' }}
-          >
-            Two-Player Hidden-Information Deduction
-          </span>
-          <button
-            type="button"
-            onClick={onOpenTutorial}
-            className="inline-flex items-center gap-1 font-note text-xs font-bold px-2.5 py-0.5 rounded-full border cursor-pointer hover:bg-[var(--paper-card-alt)]"
-            style={{ borderColor: 'var(--ink-blue)', color: 'var(--ink-blue)' }}
-          >
-            <HelpCircle className="w-3.5 h-3.5" /> Interactive 5-Step Guide
-          </button>
+            className={`w-3 h-3 rounded-full border-2 ${
+              connected ? 'border-[#3DF2A6] bg-[#3DF2A6]/25' : 'border-[#FF4D5E]'
+            }`}
+          />
+          <div className="hidden sm:flex flex-col leading-none">
+            <span className="font-ui text-xs font-bold text-[#E8F1F5]">
+              {connected ? 'Online' : 'Connecting...'}
+            </span>
+            <span className="font-ui text-[10px] text-[#7F9BAA]">Private Match</span>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <div className="flex-1 min-h-0 max-w-6xl w-full mx-auto px-4 sm:px-6 py-2 flex flex-col justify-center gap-4">
+        <div className="space-y-0.5 shrink-0">
+          <h1 className="font-display text-4xl sm:text-5xl tracking-[0.04em] text-[#E8F1F5] leading-none">
+            CHOOSE YOUR BATTLE
+          </h1>
+          <p className="font-ui text-sm sm:text-base text-[#7F9BAA]">
+            Create a private room and send the code to a friend, or join one with their code.
+          </p>
         </div>
 
-        <h1 className="font-hand text-4xl xl:text-5xl font-bold tracking-tight leading-none">
-          Injured &amp; Destroyed
-        </h1>
-        <p className="font-note text-base max-w-2xl mx-auto opacity-85 leading-snug" style={{ color: 'var(--ink-pencil)' }}>
-          Hide 8 units on a 12&times;10 notebook grid. Call coordinates, read 8-directional injury clues directly on the board, and outwit your opponent.
-        </p>
-      </div>
-
-      {/* Two-Column Lobby Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 shrink-0">
-        {/* Left: Create Room & Options */}
-        <section className="notebook-card rounded-2xl p-4 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="font-hand text-2xl font-bold flex items-center gap-1.5">
-              <Sparkles className="w-4 h-4" style={{ color: 'var(--ink-blue)' }} />
-              Create New Room
-            </h2>
-            <button
-              type="button"
-              onClick={() =>
-                setSettings((prev) => ({
-                  ...(isClassic ? DEFAULT_ROOM_SETTINGS : CLASSIC_ROOM_SETTINGS),
-                  turnTimerSeconds: prev.turnTimerSeconds,
-                }))
-              }
-              className="font-note text-xs font-bold px-2.5 py-1 rounded-md border cursor-pointer"
-              style={{
-                borderColor: isClassic ? 'var(--ink-blue)' : 'var(--paper-border)',
-                color: isClassic ? 'var(--ink-blue)' : 'var(--ink-pencil)',
-                backgroundColor: isClassic ? 'var(--highlight-cell)' : 'transparent',
-              }}
-            >
-              {isClassic ? 'Pure Classic Active' : 'Switch to Pure Classic'}
-            </button>
-          </div>
-
-          <div className="space-y-1.5">
-            {(
-              [
-                ['submarineRelocate', 'Submarine Relocate', 'Move a living Submarine 1 cell safely & clear enemy Sub clues'],
-                ['tankScan', 'Tank Scan', 'Scan any Row or Column for real living units'],
-                ['mine', 'Mine (1 per player)', 'Plant a trap that makes opponent skip their next turn'],
-                ['decoy', 'Decoy (1 per player)', 'Fake unit emitting injured clues until directly called'],
-              ] as const
-            ).map(([key, title, desc]) => (
-              <label
-                key={key}
-                className="flex items-start gap-2.5 p-2 rounded-lg border cursor-pointer transition-colors hover:bg-[var(--paper-card-alt)]"
-                style={{ borderColor: 'var(--paper-border)' }}
-              >
-                <input
-                  type="checkbox"
-                  checked={settings[key]}
-                  onChange={(e) => setSettings((s) => ({ ...s, [key]: e.target.checked }))}
-                  className="mt-0.5 h-4 w-4 accent-[var(--ink-blue)]"
-                />
-                <div className="leading-tight">
-                  <div className="font-note font-bold text-sm">{title}</div>
-                  <div className="font-note text-[11px] opacity-75" style={{ color: 'var(--ink-pencil)' }}>
-                    {desc}
-                  </div>
-                </div>
-              </label>
-            ))}
-
-            <label
-              className="flex items-start gap-2.5 p-2 rounded-lg border cursor-pointer transition-colors hover:bg-[var(--paper-card-alt)]"
-              style={{ borderColor: 'var(--paper-border)' }}
-            >
-              <input
-                type="checkbox"
-                checked={settings.turnTimerSeconds === 30}
-                onChange={(e) =>
-                  setSettings((s) => ({ ...s, turnTimerSeconds: e.target.checked ? 30 : 0 }))
-                }
-                className="mt-0.5 h-4 w-4 accent-[var(--ink-blue)]"
-              />
-              <div className="leading-tight">
-                <div className="font-note font-bold text-sm flex items-center gap-1.5">
-                  <Clock className="w-3.5 h-3.5" /> 30-Second Turn Timer
-                </div>
-                <div className="font-note text-[11px] opacity-75" style={{ color: 'var(--ink-pencil)' }}>
-                  Off by default for relaxed deduction.
-                </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6 items-stretch">
+          {/* JOIN ROOM (Top on mobile M2, Right on desktop 2) */}
+          <Panel className="order-1 md:order-2 p-5 sm:p-6 flex flex-col justify-between gap-4">
+            <div className="space-y-4">
+              <div>
+                <h2 className="font-display text-2xl sm:text-3xl tracking-[0.06em] text-[#FFB547] leading-none">
+                  JOIN ROOM
+                </h2>
+                <p className="font-ui text-xs sm:text-sm text-[#7F9BAA] mt-1">
+                  Enter the 5-character code from your friend.
+                </p>
               </div>
-            </label>
-          </div>
 
-          <button
-            type="button"
-            disabled={!connected || busy}
-            onClick={() => handleCreate(false)}
-            className="w-full py-2.5 rounded-xl font-hand text-2xl font-bold text-white flex items-center justify-center gap-2 cursor-pointer transition-transform active:scale-[0.99] disabled:opacity-50"
-            style={{ backgroundColor: 'var(--ink-blue)' }}
-          >
-            <Play className="w-5 h-5" />
-            {busy ? 'Opening Notebook...' : 'Create Room (2 Players)'}
-          </button>
-        </section>
-
-        {/* Right: Play vs Bot + Join Code + Fleet Icons */}
-        <section className="notebook-card rounded-2xl p-4 flex flex-col justify-between gap-3">
-          {/* Solo Practice vs Bot */}
-          <div
-            className="p-3 rounded-xl border border-dashed space-y-2"
-            style={{ borderColor: 'var(--ink-green)', backgroundColor: 'var(--paper-card-alt)' }}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-hand text-2xl font-bold flex items-center gap-1.5 leading-none">
-                <Bot className="w-5 h-5" style={{ color: 'var(--ink-green)' }} />
-                Solo Practice vs Bot
-              </span>
-              <div className="inline-flex rounded-lg border overflow-hidden" style={{ borderColor: 'var(--paper-border)' }}>
-                {(['casual', 'tactical'] as const).map((level) => (
-                  <button
-                    key={level}
-                    type="button"
-                    onClick={() => setBotDifficulty(level)}
-                    className="px-2.5 py-0.5 font-note text-xs font-bold capitalize cursor-pointer transition-colors"
-                    style={{
-                      backgroundColor: botDifficulty === level ? 'var(--ink-green)' : 'var(--paper-card)',
-                      color: botDifficulty === level ? '#ffffff' : 'var(--ink-pencil)',
-                    }}
-                  >
-                    {level}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <button
-              type="button"
-              disabled={!connected || busy}
-              onClick={() => handleCreate(true)}
-              className="w-full py-2 rounded-xl font-hand text-2xl font-bold text-white flex items-center justify-center gap-2 cursor-pointer transition-transform active:scale-[0.99] disabled:opacity-50"
-              style={{ backgroundColor: 'var(--ink-green)' }}
-            >
-              <Bot className="w-5 h-5" />
-              Play vs Bot
-            </button>
-          </div>
-
-          {/* Join With Room Code */}
-          <form onSubmit={handleJoin} className="space-y-2">
-            <h2 className="font-hand text-2xl font-bold flex items-center gap-1.5 leading-none">
-              <Users className="w-4 h-4" style={{ color: 'var(--ink-red)' }} />
-              Join With Room Code
-            </h2>
-            <div className="flex gap-2">
-              <input
-                id="room-code-input"
-                type="text"
-                maxLength={5}
-                value={joinCode}
-                onChange={(e) => setJoinCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
-                placeholder="K7M2P"
-                aria-label="5-Character Room Code"
-                className="flex-1 px-3 py-2 rounded-xl border-2 font-coord text-xl font-bold tracking-[0.2em] text-center uppercase bg-[var(--paper-card-alt)] focus:outline-none focus:border-[var(--ink-blue)]"
-                style={{ borderColor: 'var(--paper-border)' }}
-              />
-              <button
-                type="submit"
-                disabled={!connected || busy || joinCode.trim().length !== 5}
-                className="px-5 py-2 rounded-xl font-hand text-2xl font-bold text-white cursor-pointer transition-transform active:scale-[0.99] disabled:opacity-45 shrink-0"
-                style={{ backgroundColor: 'var(--ink-red)' }}
-              >
-                Join Match
-              </button>
-            </div>
-          </form>
-
-          {/* Compact Unit Icon Quick Reference */}
-          <div
-            className="p-2.5 rounded-xl border border-dashed font-note text-xs space-y-1.5"
-            style={{ borderColor: 'var(--paper-border)', color: 'var(--ink-pencil)' }}
-          >
-            <div className="font-bold flex items-center justify-between" style={{ color: 'var(--ink-primary)' }}>
-              <span>Your 8 Units (1 cell each, neighbours allowed)</span>
-              <span className="opacity-70">No account needed</span>
-            </div>
-            <div className="grid grid-cols-4 gap-1.5">
-              {(
-                [
-                  ['Submarine ×2', SubmarineIcon],
-                  ['Tank ×2', TankIcon],
-                  ['Firefighter ×2', FirefighterIcon],
-                  ['Army ×2', ArmyIcon],
-                ] as const
-              ).map(([label, Icon]) => (
+              <form onSubmit={handleJoin} className="space-y-4">
                 <div
-                  key={label}
-                  className="flex items-center gap-1 px-1.5 py-1 rounded border bg-[var(--paper-card-alt)] font-bold"
-                  style={{ borderColor: 'var(--paper-border)', color: 'var(--ink-primary)' }}
+                  className="relative grid grid-cols-5 gap-2 sm:gap-2.5 cursor-text"
+                  onClick={() => codeInputRef.current?.focus()}
                 >
-                  <Icon className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--ink-blue)' }} />
-                  <span className="truncate text-[11px]">{label}</span>
+                  <input
+                    ref={codeInputRef}
+                    type="text"
+                    value={joinCode}
+                    onChange={(e) =>
+                      setJoinCode(
+                        e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5)
+                      )
+                    }
+                    maxLength={5}
+                    aria-label="5-character room code"
+                    className="absolute inset-0 opacity-0 w-full h-full cursor-text z-10"
+                  />
+                  {chars.map((ch, idx) => {
+                    const isFocusedSlot = idx === Math.min(joinCode.length, 4);
+                    return (
+                      <div
+                        key={idx}
+                        className={`h-14 sm:h-16 rounded-xl border bg-[#0A1520]/80 flex items-center justify-center font-coord-mono text-2xl sm:text-3xl transition-colors ${
+                          ch
+                            ? 'border-[#3DF2A6] text-[#3DF2A6]'
+                            : isFocusedSlot
+                              ? 'border-[#3DF2A6]/70 text-[#3DF2A6]'
+                              : 'border-[#25475A] text-[#7F9BAA]'
+                        }`}
+                      >
+                        {ch || (isFocusedSlot ? '|' : '')}
+                      </div>
+                    );
+                  })}
                 </div>
-              ))}
+
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="lg"
+                  disabled={!connected || busy || joinCode.trim().length !== 5}
+                  className="w-full"
+                >
+                  JOIN BATTLE
+                </Button>
+              </form>
             </div>
-          </div>
-        </section>
+
+            <div className="space-y-3 pt-2">
+              <div className="flex items-center gap-3 text-[#7F9BAA]">
+                <span className="h-[1px] flex-1 bg-[#25475A]" />
+                <span className="font-coord-mono text-[11px] uppercase tracking-widest">
+                  OR
+                </span>
+                <span className="h-[1px] flex-1 bg-[#25475A]" />
+              </div>
+
+              <Button
+                variant="secondary"
+                size="md"
+                data-testid="play-bot-btn"
+                disabled={!connected || busy}
+                onClick={() => void handleCreate(true)}
+                className="w-full"
+              >
+                <Bot className="w-4 h-4 text-[#4CC9F0]" /> PLAY VS BOT
+              </Button>
+            </div>
+          </Panel>
+
+          {/* CREATE ROOM (Bottom on mobile M2, Left on desktop 2) */}
+          <Panel className="order-2 md:order-1 p-5 sm:p-6 flex flex-col justify-between gap-4">
+            <div className="space-y-3">
+              <div>
+                <h2 className="font-display text-2xl sm:text-3xl tracking-[0.06em] text-[#FFB547] leading-none">
+                  CREATE ROOM
+                </h2>
+                <p className="font-ui text-xs sm:text-sm text-[#7F9BAA] mt-1">
+                  Pick the rules for your match. Your friend sees them before joining.
+                </p>
+              </div>
+
+              <div className="space-y-2.5">
+                {ruleRows.map((row) => (
+                  <div
+                    key={row.key}
+                    className="flex items-center justify-between gap-3 py-1"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        className="w-9 h-9 rounded-lg border flex items-center justify-center shrink-0"
+                        style={{
+                          borderColor: `${row.color}55`,
+                          backgroundColor: `${row.color}14`,
+                        }}
+                      >
+                        {row.icon}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="font-ui text-sm font-bold text-[#E8F1F5] leading-tight">
+                          {row.title}
+                        </div>
+                        <div className="font-ui text-xs text-[#7F9BAA] truncate">
+                          {row.desc}
+                        </div>
+                      </div>
+                    </div>
+
+                    <Toggle
+                      label={row.title}
+                      checked={settings[row.key]}
+                      onChange={(val) =>
+                        setSettings((prev) => ({ ...prev, [row.key]: val }))
+                      }
+                    />
+                  </div>
+                ))}
+
+                {/* Turn timer row */}
+                <div className="flex items-center justify-between gap-3 py-1">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="w-9 h-9 rounded-lg border border-[#F5C84C]/40 bg-[#F5C84C]/10 flex items-center justify-center shrink-0">
+                      <Clock className="w-4 h-4 text-[#F5C84C]" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="font-ui text-sm font-bold text-[#E8F1F5] leading-tight">
+                        Turn timer
+                      </div>
+                      <div className="font-ui text-xs text-[#7F9BAA]">
+                        30 seconds per turn
+                      </div>
+                    </div>
+                  </div>
+
+                  <Toggle
+                    label="Turn timer"
+                    checked={settings.turnTimerSeconds > 0}
+                    onChange={(val) =>
+                      setSettings((prev) => ({
+                        ...prev,
+                        turnTimerSeconds: val ? 30 : 0,
+                      }))
+                    }
+                  />
+                </div>
+              </div>
+            </div>
+
+            <Button
+              variant="primary"
+              size="lg"
+              data-testid="create-room-btn"
+              disabled={!connected || busy}
+              onClick={() => void handleCreate(false)}
+              className="w-full"
+            >
+              {busy ? 'CREATING...' : 'CREATE ROOM'}
+            </Button>
+          </Panel>
+        </div>
       </div>
     </div>
   );

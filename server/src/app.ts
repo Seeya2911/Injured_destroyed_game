@@ -42,26 +42,41 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export function createGameServer(options: GameServerOptions = {}): GameServerInstance {
   const app = express();
-  const origin = options.clientOrigin ?? (process.env.CLIENT_ORIGIN ? process.env.CLIENT_ORIGIN.split(',') : '*');
+  const isProd = process.env.NODE_ENV === 'production';
+  const rawCorsOrigin = process.env.CORS_ORIGIN ?? process.env.CLIENT_ORIGIN;
+  const origin: boolean | string | string[] =
+    options.clientOrigin ??
+    (rawCorsOrigin && rawCorsOrigin.trim().length > 0
+      ? rawCorsOrigin.split(',').map((s) => s.trim())
+      : isProd
+        ? false
+        : '*');
 
   app.use(cors({ origin }));
   app.use(express.json());
 
   const roomManager = new RoomManager();
 
+  app.get('/health', (_req, res) => {
+    res.status(200).send('ok');
+  });
+
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, rooms: roomManager.size });
   });
 
-  // Optionally serve built Vite frontend if present in production monolithic deploys
+  // Serve built Vite frontend in production monolithic deploys
   const clientDistPath = path.resolve(__dirname, '../../client/dist');
   const shouldServeClient =
     options.serveClientDist ??
-    (process.env.NODE_ENV === 'production' && fs.existsSync(clientDistPath));
+    (isProd && fs.existsSync(clientDistPath));
 
   if (shouldServeClient && fs.existsSync(clientDistPath)) {
     app.use(express.static(clientDistPath));
-    app.get('/{*splat}', (_req, res) => {
+    app.get('/{*splat}', (req, res, next) => {
+      if (req.path.startsWith('/api') || req.path.startsWith('/socket.io')) {
+        return next();
+      }
       res.sendFile(path.join(clientDistPath, 'index.html'));
     });
   }
@@ -69,10 +84,11 @@ export function createGameServer(options: GameServerOptions = {}): GameServerIns
   const httpServer = http.createServer(app);
   const io = new Server<ClientToServerEvents, ServerToClientEvents>(httpServer, {
     cors: { origin, methods: ['GET', 'POST'] },
+    transports: ['websocket', 'polling'],
   });
 
   const sweepInterval = setInterval(() => {
-    roomManager.cleanupExpiredRooms(2 * 60 * 60_000);
+    roomManager.cleanupExpiredRooms(30 * 60_000);
   }, 5 * 60_000);
   sweepInterval.unref();
 
@@ -379,7 +395,7 @@ export function createGameServer(options: GameServerOptions = {}): GameServerIns
     listen: () =>
       new Promise<number>((resolve) => {
         const targetPort = options.port ?? Number(process.env.PORT ?? 3001);
-        httpServer.listen(targetPort, () => {
+        httpServer.listen(targetPort, '0.0.0.0', () => {
           const addr = httpServer.address();
           resolve(typeof addr === 'object' && addr ? addr.port : targetPort);
         });

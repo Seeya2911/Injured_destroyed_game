@@ -10,7 +10,6 @@ import {
   saveTutorialSeen,
 } from './utils/storage';
 import { soundEngine } from './utils/sound';
-import { SpiralBinding } from './components/SpiralBinding';
 import { TopBar } from './components/TopBar';
 import { OnboardingModal } from './components/OnboardingModal';
 import { LobbyScreen } from './components/LobbyScreen';
@@ -126,9 +125,7 @@ export function App() {
   const phaseKey = !view ? 'lobby' : view.phase;
 
   return (
-    <div className="notebook-sheet h-[100dvh] w-full overflow-hidden flex flex-col transition-colors">
-      <SpiralBinding />
-
+    <div className="tactical-bg h-[100dvh] w-full overflow-hidden flex flex-col transition-colors">
       <TopBar
         connected={connected}
         reconnecting={reconnecting}
@@ -154,12 +151,7 @@ export function App() {
               exit={{ opacity: 0, y: -8 }}
               role="alert"
               onClick={clearError}
-              className="pointer-events-auto px-4 py-2 rounded-xl border-2 font-note text-sm font-bold cursor-pointer shadow-xl"
-              style={{
-                backgroundColor: 'var(--paper-card)',
-                borderColor: 'var(--ink-red)',
-                color: 'var(--ink-red)',
-              }}
+              className="pointer-events-auto px-4 py-2 rounded-xl border font-ui text-sm font-bold cursor-pointer shadow-xl bg-[#112230] border-[#FF4D5E] text-[#FF4D5E]"
             >
               {error}
             </motion.div>
@@ -176,12 +168,7 @@ export function App() {
                 if (localToast) setLocalToast(null);
                 else clearNotice();
               }}
-              className="pointer-events-auto px-4 py-2 rounded-xl border-2 font-note text-sm font-bold cursor-pointer shadow-xl"
-              style={{
-                backgroundColor: 'var(--paper-card)',
-                borderColor: 'var(--ink-amber)',
-                color: 'var(--ink-amber)',
-              }}
+              className="pointer-events-auto px-4 py-2 rounded-xl border font-ui text-sm font-bold cursor-pointer shadow-xl bg-[#112230] border-[#FFB547] text-[#FFB547]"
             >
               {localToast ?? notice?.message}
             </motion.div>
@@ -240,6 +227,7 @@ export function App() {
               <ReplayScreen
                 view={view}
                 onRequestRematch={requestRematch}
+                onLeaveRoom={leaveRoom}
               />
             )}
           </motion.div>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
+import { CheckSquare, HelpCircle, RotateCcw, Sparkles, X } from 'lucide-react';
 import {
   ALL_CELLS,
   COLS,
@@ -17,7 +18,7 @@ import {
   type UnitType,
 } from '@injured-destroyed/shared';
 import type { GameNotice } from '../hooks/useGameSocket';
-import { loadRoughNotes, saveRoughNotes } from '../utils/storage';
+import { loadCallLogCollapsed, loadRoughNotes, saveCallLogCollapsed, saveRoughNotes } from '../utils/storage';
 import {
   applyInjuredNeighborsShortcut,
   applyNoteToCells,
@@ -29,12 +30,13 @@ import {
   type ManualNoteKind,
 } from '../utils/notes';
 import { soundEngine } from '../utils/sound';
-import { NotebookGrid, type PersistentScanOverlay } from './NotebookGrid';
+import { type PersistentScanOverlay } from './NotebookGrid';
 import { NotesPopover } from './NotesPopover';
 import { ActionBar, type AbilityMode } from './AbilityBar';
 import { CallLogMargin } from './CallLogMargin';
-import { UnitIcon } from './UnitIcons';
+import { UNIT_COLORS, UnitIcon } from './UnitIcons';
 import type { StampDisplay } from './ResultStampOverlay';
+import { Button, Grid, Panel, Roster, Stamp } from './ui';
 
 interface GamePlayScreenProps {
   view: ClientGameView;
@@ -75,6 +77,17 @@ export function GamePlayScreen({
   const [shakeScreen, setShakeScreen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [actedThisTurn, setActedThisTurn] = useState(false);
+  const [callLogCollapsed, setCallLogCollapsed] = useState<boolean>(() => loadCallLogCollapsed());
+  const [mobileTab, setMobileTab] = useState<'enemy' | 'fleet'>('enemy');
+  const [multiSelectMode, setMultiSelectMode] = useState(false);
+
+  const handleToggleCallLog = useCallback(() => {
+    setCallLogCollapsed((prev) => {
+      const next = !prev;
+      saveCallLogCollapsed(next);
+      return next;
+    });
+  }, []);
 
   const seenLogIdsRef = useRef<Set<string>>(new Set(view.logs.map((l) => l.id)));
   const prevIsMyTurnRef = useRef<boolean>(isMyTurn);
@@ -551,109 +564,419 @@ export function GamePlayScreen({
   const latestCalledFair =
     latestCallEntry && latestCallEntry.actor !== view.you ? latestCallEntry.cell ?? null : null;
 
+  // Derive "WHAT JUST HAPPENED" card content from latest call or active stamp
+  const whatJustHappened = useMemo(() => {
+    const active = roughStamp ?? fairStamp;
+    if (active) {
+      const tone: 'amber' | 'red' | 'cyan' =
+        active.variant === 'destroyed' || active.variant === 'mine'
+          ? 'red'
+          : active.variant === 'scan'
+            ? 'cyan'
+            : 'amber';
+      return { headline: active.headline.toUpperCase(), subline: active.subline, tone };
+    }
+    if (!latestCallEntry || !latestCallEntry.cell) return null;
+    const isMe = latestCallEntry.actor === view.you;
+    const cell = latestCallEntry.cell;
+    if (latestCallEntry.hit === 'unit' && latestCallEntry.destroyedUnitType) {
+      const label = UNIT_META[latestCallEntry.destroyedUnitType].label.toUpperCase();
+      return {
+        headline: `${label} DESTROYED!`,
+        subline: isMe
+          ? `Direct hit at ${cell}! You earned an extra turn.`
+          : `Opponent destroyed your ${UNIT_META[latestCallEntry.destroyedUnitType].label} at ${cell}.`,
+        tone: 'red' as const,
+      };
+    }
+    if (latestCallEntry.hit === 'mine') {
+      return {
+        headline: 'MINE TRIGGERED!',
+        subline: isMe ? `You hit a Mine at ${cell}. Turn skipped.` : `Opponent hit your Mine at ${cell}!`,
+        tone: 'red' as const,
+      };
+    }
+    if (latestCallEntry.hit === 'decoy') {
+      return {
+        headline: 'DECOY HIT!',
+        subline: isMe ? `${cell} was a Decoy emitting false clues.` : `Opponent fell for your Decoy at ${cell}.`,
+        tone: 'amber' as const,
+      };
+    }
+    if (latestCallEntry.injuredTypes && latestCallEntry.injuredTypes.length > 0) {
+      const first = UNIT_META[latestCallEntry.injuredTypes[0]].label;
+      return {
+        headline: `${first.toUpperCase()} INJURED`,
+        subline: isMe
+          ? `A ${first} is touching ${cell}. Try the cells around it.`
+          : `Opponent called ${cell}. Your ${first} is next to it.`,
+        tone: 'amber' as const,
+      };
+    }
+    return {
+      headline: 'NOTHING NEARBY',
+      subline: isMe ? `${cell} is clear — no enemy units touch it.` : `Opponent called ${cell} and missed.`,
+      tone: 'cyan' as const,
+    };
+  }, [roughStamp, fairStamp, latestCallEntry, view.you]);
+
+  const handleRoughCellClick = (cell: CellId, shiftKey: boolean) => {
+    if (abilityMode.kind === 'tank_scan') return;
+    if (shiftKey || multiSelectMode) {
+      setSelectedCells((prev) =>
+        prev.includes(cell) ? prev.filter((c) => c !== cell) : [...prev, cell]
+      );
+      if (shiftKey && !multiSelectMode) setNotesOpen(true);
+      return;
+    }
+    setSelectedCells([cell]);
+    setNotesOpen(false);
+  };
+
+  const handleRoughDoubleClick = (cell: CellId) => {
+    if (abilityMode.kind !== 'none') return;
+    setSelectedCells([cell]);
+    if (isMyTurn && !view.roughGrid.calls[cell] && !submitting) {
+      void dispatchGameIntent({ type: 'call', cell });
+    }
+  };
+
+  const handleRoughContextMenu = (cell: CellId, e: React.MouseEvent) => {
+    e.preventDefault();
+    setSelectedCells((prev) => (prev.includes(cell) ? prev : [cell]));
+    setNotesOpen(true);
+  };
+
+  const uncalledSelected = selectedCells.filter((c) => !view.roughGrid.calls[c]);
+  const uncalledSelectedCount = uncalledSelected.length;
+  const singleSelectedCell = selectedCells.length === 1 ? selectedCells[0] : null;
+  const singleSelectedNote = singleSelectedCell ? roughNotes[singleSelectedCell] : undefined;
+
+  const toggleQuickNote = (kind: ManualNoteKind) => {
+    if (uncalledSelectedCount === 0) return;
+    const allHaveKind = uncalledSelected.every((c) => roughNotes[c]?.kind === kind);
+    mutateNotesWithUndo((prev) =>
+      allHaveKind
+        ? clearNotesOnCells(prev, uncalledSelected)
+        : applyNoteToCells(prev, uncalledSelected, kind, view.roughGrid.calls)
+    );
+    soundEngine.playPenScribble();
+  };
+
+  const quickMarkBar = (
+    <div
+      data-testid="quick-mark-bar"
+      className="flex items-center justify-between gap-1.5 flex-wrap pb-1.5 mb-1.5 border-b border-[#25475A]/70"
+    >
+      <div className="flex items-center gap-1 flex-wrap">
+        <button
+          type="button"
+          data-testid="multi-select-toggle"
+          onClick={() => setMultiSelectMode((m) => !m)}
+          title="Toggle multi-select mode to tap multiple cells and mark × at once"
+          className={`h-7 px-2 rounded-md border inline-flex items-center gap-1 font-ui text-[11px] font-bold cursor-pointer transition-colors ${
+            multiSelectMode
+              ? 'border-[#3DF2A6] bg-[#3DF2A6]/20 text-[#3DF2A6]'
+              : 'border-[#25475A] bg-[#17303F] text-[#7F9BAA] hover:text-[#E8F1F5]'
+          }`}
+        >
+          <CheckSquare className="w-3.5 h-3.5" />
+          <span>Multi</span>
+        </button>
+
+        <span className="font-coord-mono text-[11px] font-bold px-2 py-1 rounded-md bg-[#0A1520] border border-[#25475A] text-[#3DF2A6] min-w-[44px] text-center">
+          {selectedCells.length === 0
+            ? 'MARK'
+            : selectedCells.length === 1
+              ? `${selectedCells[0]}:`
+              : `${selectedCells.length}×:`}
+        </span>
+
+        <button
+          type="button"
+          data-testid="quick-mark-empty"
+          disabled={uncalledSelectedCount === 0}
+          title="Toggle × mark on selected uncalled cell(s)"
+          onClick={() => toggleQuickNote('empty')}
+          className={`h-7 px-2 rounded-md border flex items-center justify-center cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed transition-colors ${
+            singleSelectedNote?.kind === 'empty'
+              ? 'border-[#3DF2A6] bg-[#3DF2A6]/15 text-[#E8F1F5]'
+              : 'border-[#25475A] bg-[#17303F] text-[#E8F1F5] hover:border-[#3DF2A6]/60'
+          }`}
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+
+        <button
+          type="button"
+          data-testid="quick-mark-maybe"
+          disabled={uncalledSelectedCount === 0}
+          title="Toggle ? mark on selected uncalled cell(s)"
+          onClick={() => toggleQuickNote('maybe_any')}
+          className={`h-7 px-2 rounded-md border font-coord-mono text-xs font-bold flex items-center justify-center cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed transition-colors ${
+            singleSelectedNote?.kind === 'maybe_any'
+              ? 'border-[#3DF2A6] bg-[#3DF2A6]/15 text-[#E8F1F5]'
+              : 'border-[#25475A] bg-[#17303F] text-[#E8F1F5] hover:border-[#3DF2A6]/60'
+          }`}
+        >
+          <HelpCircle className="w-3.5 h-3.5" />
+        </button>
+
+        <span className="h-4 w-[1px] bg-[#25475A] mx-0.5" />
+
+        {UNIT_TYPES.map((t) => {
+          const kind = `maybe_${t}` as ManualNoteKind;
+          const active = singleSelectedNote?.kind === kind;
+          return (
+            <button
+              key={t}
+              type="button"
+              data-testid={`quick-mark-${t}`}
+              disabled={uncalledSelectedCount === 0}
+              title={`Toggle maybe ${UNIT_META[t].label}`}
+              onClick={() => toggleQuickNote(kind)}
+              className={`h-7 px-1.5 rounded-md border flex items-center justify-center cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed transition-colors ${
+                active
+                  ? 'border-[#3DF2A6] bg-[#3DF2A6]/15'
+                  : 'border-[#25475A] bg-[#17303F] hover:border-[#3DF2A6]/60'
+              }`}
+            >
+              <UnitIcon
+                type={t}
+                className="w-3.5 h-3.5"
+                style={{ color: UNIT_COLORS[t] }}
+              />
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="flex items-center gap-1">
+        {undoStack.length > 0 && (
+          <button
+            type="button"
+            onClick={handleUndo}
+            title="Undo last note (Ctrl/Cmd+Z)"
+            className="h-7 px-2 rounded-md border border-[#25475A] bg-[#17303F] text-[#E8F1F5] hover:border-[#3DF2A6]/60 inline-flex items-center gap-1 font-ui text-[11px] font-bold cursor-pointer"
+          >
+            <RotateCcw className="w-3 h-3" />
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={() => {
+            if (selectedCells.length === 0) setSelectedCells(['A1']);
+            setNotesOpen((o) => !o);
+          }}
+          title="Open full notes & neighbor shortcuts (N)"
+          className="h-7 px-2 rounded-md border border-[#25475A] bg-[#17303F] text-[#FFB547] hover:border-[#FFB547]/60 inline-flex items-center gap-1 font-ui text-[11px] font-bold cursor-pointer"
+        >
+          <Sparkles className="w-3 h-3" />
+          <span className="hidden sm:inline">Shortcuts</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  const enemyLegendFooter = (
+    <div>
+      {quickMarkBar}
+      <div className="hidden md:flex items-center justify-between gap-3 flex-wrap text-xs font-ui text-[#7F9BAA]">
+        <div className="flex items-center gap-3 sm:gap-4 flex-wrap">
+          <span className="font-coord-mono text-[10px] uppercase tracking-[0.14em] text-[#7F9BAA]">
+            LEGEND
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-4 h-4 rounded bg-[#17303F] border border-[#25475A] inline-flex items-center justify-center text-[10px] font-bold">
+              ×
+            </span>
+            Nothing nearby
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-4 h-4 rounded bg-[#17303F] border border-[#25475A] relative inline-flex items-center justify-center">
+              <span className="w-2 h-2 rounded-full bg-[#F5C84C]" />
+              <span className="w-1 h-1 rounded-full bg-[#FF4D5E] absolute top-0.5 right-0.5" />
+            </span>
+            Unit type is next to it
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-4 h-4 rounded bg-[#FF4D5E]/15 border border-[#FF4D5E] inline-flex items-center justify-center">
+              <span className="w-2 h-2 rounded-full border border-[#FF4D5E]" />
+            </span>
+            Destroyed
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-4 h-4 rounded bg-[#17303F] border border-dashed border-[#7F9BAA]/60 inline-flex items-center justify-center font-coord-mono text-[10px]">
+              ?
+            </span>
+            Your note
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+
   return (
     <motion.div
       animate={shakeScreen ? { x: [0, -7, 7, -5, 5, -2, 2, 0] } : { x: 0 }}
       transition={{ duration: 0.4 }}
-      className="relative h-full min-h-0 flex flex-col overflow-hidden"
+      className="relative h-full min-h-0 flex flex-col overflow-hidden tactical-bg"
     >
       {/* Brief center-screen "Your turn!" flash toast */}
       <AnimatePresence>
         {yourTurnFlash && (
           <motion.div
-            initial={{ opacity: 0, scale: 0.88 }}
+            initial={{ opacity: 0, scale: 0.9 }}
             animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.94 }}
-            transition={{ duration: 0.2 }}
+            exit={{ opacity: 0, scale: 0.95 }}
+            transition={{ duration: 0.18 }}
             className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center"
           >
-            <div
-              className="px-7 py-3 rounded-2xl border-2 shadow-2xl font-hand text-4xl font-bold"
-              style={{
-                backgroundColor: 'var(--paper-card)',
-                borderColor: 'var(--ink-green)',
-                color: 'var(--ink-blue)',
-              }}
-            >
-              Your turn!
+            <div className="px-7 py-3 rounded-2xl border-2 border-[#3DF2A6] bg-[#112230]/95 shadow-[0_0_32px_rgba(61,242,166,0.4)] font-display text-4xl tracking-[0.08em] text-[#3DF2A6]">
+              YOUR TURN
             </div>
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* MIDDLE ZONE: Rough Grid (larger left) + Fair Grid (smaller right) + Call Log (~260px) */}
-      <div className="flex-1 min-h-0 max-w-[1600px] w-full mx-auto px-3 sm:pl-11 sm:pr-4 py-1.5 flex gap-2.5 items-stretch overflow-hidden">
-        {/* Rough Grid (Enemy Waters — Primary Attack Board) */}
-        <div className="relative flex-[1.15] min-w-0 min-h-0 h-full">
-          <NotebookGrid
-            title="Rough Grid — Enemy Waters"
-            subtitle="Click a cell to attack • Drag / Shift+click for notes"
+      {/* MOBILE (<768px): Compact Roster + Enemy Waters / Your Fleet Tabs */}
+      <div className="md:hidden px-3 pt-2 pb-1 space-y-2 shrink-0">
+        <div className="flex items-center justify-center overflow-x-auto">
+          <Roster
+            yourRoster={view.yourRoster}
+            opponentRoster={view.opponentRoster}
+            layout="compact"
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#112230] border border-[#25475A]">
+          <button
+            type="button"
+            onClick={() => setMobileTab('enemy')}
+            className={`py-1.5 rounded-lg font-ui text-xs font-bold uppercase tracking-[0.12em] transition-all cursor-pointer ${
+              mobileTab === 'enemy'
+                ? 'bg-[#FFB547]/15 border border-[#FFB547] text-[#FFB547]'
+                : 'text-[#7F9BAA] border border-transparent'
+            }`}
+          >
+            ENEMY WATERS
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileTab('fleet')}
+            className={`py-1.5 rounded-lg font-ui text-xs font-bold uppercase tracking-[0.12em] transition-all cursor-pointer ${
+              mobileTab === 'fleet'
+                ? 'bg-[#4CC9F0]/15 border border-[#4CC9F0] text-[#4CC9F0]'
+                : 'text-[#7F9BAA] border border-transparent'
+            }`}
+          >
+            YOUR FLEET
+          </button>
+        </div>
+      </div>
+
+      {/* MAIN AREA: Desktop 3-column (4a / 4b) OR Mobile active tab + bottom Call Log bar */}
+      <div className="flex-1 min-h-0 max-w-[1600px] w-full mx-auto px-3 sm:px-5 py-1.5 flex flex-col md:flex-row gap-2 md:gap-3 items-stretch overflow-hidden">
+        {/* ENEMY WATERS (Desktop always visible; Mobile when mobileTab === 'enemy') */}
+        <div
+          className={`relative min-w-0 min-h-0 flex-col ${
+            mobileTab === 'enemy' ? 'flex flex-1' : 'hidden md:flex'
+          } ${callLogCollapsed ? 'md:flex-[1.35]' : 'md:flex-[1.2]'}`}
+        >
+          {/* Tank Scan confirmation & active scan badges */}
+          {(abilityMode.kind === 'tank_scan' || activeScans.length > 0) && (
+            <div className="mb-1.5 flex items-center gap-2 flex-wrap shrink-0">
+              {abilityMode.kind === 'tank_scan' && (
+                <div className="flex items-center gap-2 px-3 py-1 rounded-xl bg-[#B8E04A]/15 border border-[#B8E04A] text-xs font-ui">
+                  <span className="font-bold text-[#B8E04A]">
+                    {scanPendingTarget
+                      ? `Scan ${scanPendingTarget.axis === 'row' ? `Row ${scanPendingTarget.target}` : `Col ${scanPendingTarget.target}`}?`
+                      : 'Click a row letter (A–J) or column number (1–12) to scan'}
+                  </span>
+                  {scanPendingTarget && (
+                    <Button size="sm" variant="primary" onClick={handleConfirmScan}>
+                      Confirm Scan
+                    </Button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScanPendingTarget(null);
+                      setAbilityMode({ kind: 'none' });
+                    }}
+                    className="text-[#7F9BAA] hover:text-[#E8F1F5] font-bold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+              {activeScans.map((sc) => (
+                <span
+                  key={sc.id}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#112230] border border-[#B8E04A]/60 text-xs font-ui text-[#E8F1F5]"
+                >
+                  <span>
+                    {sc.axis === 'row' ? `Row ${sc.target}` : `Col ${sc.target}`}:{' '}
+                    <strong className={sc.detected ? 'text-[#FFB547]' : 'text-[#7F9BAA]'}>
+                      {sc.detected ? 'Something here' : 'Nothing'}
+                    </strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setActiveScans((prev) => prev.filter((item) => item.id !== sc.id))
+                    }
+                    className="text-[#7F9BAA] hover:text-[#E8F1F5] cursor-pointer"
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+
+          <Grid
+            title="ENEMY WATERS"
+            titleColor="amber"
+            subtitle="Where you attack"
             mode="rough"
-            heightReservePx={285}
-            activeGlow={
-              isMyTurn ? (view.isExtraTurn ? 'gold' : 'attack') : null
-            }
+            activeGlow={isMyTurn}
             calls={view.roughGrid.calls}
             roughNotes={roughNotes}
             latestOppRelocateTurn={latestOppRelocateTurn}
             selectedCells={selectedCells}
+            scanHighlight={scanPendingTarget}
             isScanMode={abilityMode.kind === 'tank_scan'}
-            scanPendingTarget={scanPendingTarget}
-            activeScans={activeScans}
             onHeaderClick={(axis, target, shiftKey) => {
               if (abilityMode.kind === 'tank_scan') {
                 setScanPendingTarget({ axis, target });
                 return;
               }
               if (shiftKey) {
-                const cells = axis === 'row' ? getRowCells(target as RowLetter) : getColCells(target as ColNumber);
+                const cells =
+                  axis === 'row'
+                    ? getRowCells(target as RowLetter)
+                    : getColCells(target as ColNumber);
                 setSelectedCells(cells);
                 setNotesOpen(true);
               }
             }}
-            onConfirmScan={handleConfirmScan}
-            onCancelScanPending={() => setScanPendingTarget(null)}
-            onCancelScanMode={() => {
-              setScanPendingTarget(null);
-              setAbilityMode({ kind: 'none' });
-            }}
-            onDismissScanResult={(id) =>
-              setActiveScans((prev) => prev.filter((item) => item.id !== id))
-            }
-            onSelectCells={(cells, openNotes) => {
+            onCellClick={handleRoughCellClick}
+            onCellDoubleClick={handleRoughDoubleClick}
+            onCellContextMenu={handleRoughContextMenu}
+            onDragSelectCells={(cells) => {
+              if (abilityMode.kind === 'tank_scan') return;
               setSelectedCells(cells);
-              if (openNotes || cells.length > 1) {
-                setNotesOpen(true);
-              } else {
-                // Keep notes panel closed on single plain click unless explicitly toggled
-                setNotesOpen(false);
-              }
-            }}
-            onToggleCellSelection={(cell, openNotes) => {
-              setSelectedCells((prev) => {
-                const exists = prev.includes(cell);
-                const next = exists ? prev.filter((c) => c !== cell) : [...prev, cell];
-                if (openNotes && next.length > 1) setNotesOpen(true);
-                else if (next.length <= 1 && exists) setNotesOpen(false);
-                return next;
-              });
-            }}
-            onOpenNotesForCell={(cell) => {
-              setSelectedCells((prev) => (prev.includes(cell) ? prev : [cell]));
-              setNotesOpen(true);
-            }}
-            onClearSelection={() => {
-              setSelectedCells([]);
-              setNotesOpen(false);
             }}
             lastCalledCell={latestCalledRough}
-            boardStamp={roughStamp}
-            onDismissBoardStamp={() => setRoughStamp(null)}
-            showLegend
+            enablePinchZoom
+            footer={enemyLegendFooter}
+            className="flex-1 min-h-0"
           />
 
-          {/* Floating Notes Popover inside Rough Grid container (never causes page scroll) */}
-          <div className="absolute top-10 right-3 z-30">
+          {/* Floating Notes Popover */}
+          <div className="absolute top-12 right-3 z-30">
             <NotesPopover
               open={notesOpen && abilityMode.kind !== 'tank_scan'}
               selectedCells={selectedCells}
@@ -690,16 +1013,18 @@ export function GamePlayScreen({
           </div>
         </div>
 
-        {/* Fair Grid (My Defence — smaller right board) */}
-        <div className="relative flex-1 min-w-0 min-h-0 h-full">
-          <NotebookGrid
-            title="Fair Grid — Your Defence"
-            subtitle="Your 8 units & traps"
+        {/* MIDDLE COLUMN: YOUR FLEET + WHAT JUST HAPPENED (Desktop always; Mobile when mobileTab === 'fleet') */}
+        <div
+          className={`relative min-w-0 min-h-0 flex-col gap-2.5 ${
+            mobileTab === 'fleet' ? 'flex flex-1' : 'hidden md:flex'
+          } ${callLogCollapsed ? 'md:flex-[0.95]' : 'md:flex-[0.88]'}`}
+        >
+          <Grid
+            title="YOUR FLEET"
+            titleColor="cyan"
+            subtitle="Where they attack"
             mode="fair"
-            heightReservePx={305}
-            maxBoardWidthPx={560}
-            isSmallCellVariant
-            activeGlow={!isMyTurn ? 'defend' : null}
+            activeGlow={!isMyTurn}
             units={view.fairGrid.units}
             mine={view.fairGrid.mine}
             decoy={view.fairGrid.decoy}
@@ -717,29 +1042,51 @@ export function GamePlayScreen({
               abilityMode.kind === 'place_mine' ||
               abilityMode.kind === 'place_decoy'
             }
-            onCellClick={handleFairGridClick}
+            onCellClick={(cell) => handleFairGridClick(cell)}
             lastCalledCell={latestCalledFair}
-            boardStamp={fairStamp}
-            onDismissBoardStamp={() => setFairStamp(null)}
+            enablePinchZoom
+            className="flex-1 min-h-0"
           />
 
-          {/* Decoy Unit-Type Popover (shown directly on click during Decoy mode) */}
+          {/* WHAT JUST HAPPENED */}
+          <Panel className="p-3 sm:p-3.5 shrink-0 space-y-2">
+            <div className="font-ui text-[11px] font-bold uppercase tracking-[0.16em] text-[#7F9BAA]">
+              WHAT JUST HAPPENED
+            </div>
+            {whatJustHappened ? (
+              <div className="space-y-1.5">
+                <div>
+                  <Stamp
+                    text={whatJustHappened.headline}
+                    tone={whatJustHappened.tone}
+                    size="sm"
+                  />
+                </div>
+                <p className="font-ui text-xs sm:text-sm font-medium text-[#E8F1F5]/90 leading-snug">
+                  {whatJustHappened.subline}
+                </p>
+              </div>
+            ) : (
+              <p className="font-ui text-xs text-[#7F9BAA]">
+                Match started. Pick a cell on Enemy Waters to make the first call.
+              </p>
+            )}
+          </Panel>
+
+          {/* Decoy Unit-Type Popover */}
           {abilityMode.kind === 'place_decoy' && abilityMode.pendingCell && (
             <div
               data-testid="decoy-popover"
               role="dialog"
               aria-label="Choose decoy disguise"
-              className="absolute inset-0 z-30 flex items-center justify-center bg-black/25 rounded-xl p-4"
+              className="absolute inset-0 z-30 flex items-center justify-center bg-black/55 rounded-2xl p-4 backdrop-blur-[2px]"
             >
-              <div
-                className="notebook-card rounded-xl p-4 border-2 shadow-2xl max-w-xs w-full space-y-3"
-                style={{ borderColor: 'var(--ink-amber)' }}
-              >
+              <Panel glow="amber" className="p-4 max-w-xs w-full space-y-3">
                 <div className="space-y-0.5">
-                  <div className="font-hand text-2xl font-bold leading-none" style={{ color: 'var(--ink-amber)' }}>
-                    Decoy at {abilityMode.pendingCell}
+                  <div className="font-display text-2xl tracking-wider text-[#FFB547] leading-none">
+                    DECOY AT {abilityMode.pendingCell}
                   </div>
-                  <p className="font-note text-xs opacity-80">
+                  <p className="font-ui text-xs text-[#7F9BAA]">
                     Which unit type should this Decoy pretend to be?
                   </p>
                 </div>
@@ -752,33 +1099,41 @@ export function GamePlayScreen({
                       data-testid={`decoy-choose-${t}`}
                       disabled={submitting}
                       onClick={() => handleConfirmDecoyType(t)}
-                      className="flex items-center gap-2 px-3 py-2 rounded-lg border font-note text-sm font-bold cursor-pointer hover:bg-[var(--paper-card-alt)]"
-                      style={{ borderColor: 'var(--paper-border)' }}
+                      className="flex items-center gap-2 px-3 py-2 rounded-xl border border-[#25475A] bg-[#17303F] font-ui text-sm font-bold text-[#E8F1F5] cursor-pointer hover:border-[#FFB547]"
                     >
-                      <UnitIcon type={t} className="w-4 h-4" style={{ color: 'var(--ink-amber)' }} />
+                      <UnitIcon
+                        type={t}
+                        className="w-4 h-4 shrink-0"
+                        style={{ color: UNIT_COLORS[t] }}
+                      />
                       <span>{UNIT_META[t].label}</span>
                     </button>
                   ))}
                 </div>
 
-                <button
-                  type="button"
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="w-full"
                   onClick={() => setAbilityMode({ kind: 'place_decoy', pendingCell: null })}
-                  className="w-full py-1.5 rounded-lg border font-note text-xs font-bold cursor-pointer hover:bg-[var(--paper-card-alt)]"
-                  style={{ borderColor: 'var(--paper-border)', color: 'var(--ink-pencil)' }}
                 >
                   Pick a different cell
-                </button>
-              </div>
+                </Button>
+              </Panel>
             </div>
           )}
         </div>
 
-        {/* Compact Call Log Panel (~260px wide, last 5 events + Full history drawer) */}
-        <CallLogMargin logs={view.logs} you={view.you} />
+        {/* RIGHT COLUMN (Desktop) / BOTTOM BAR (Mobile): Collapsible Call Log */}
+        <CallLogMargin
+          logs={view.logs}
+          you={view.you}
+          collapsed={callLogCollapsed}
+          onToggleCollapse={handleToggleCallLog}
+        />
       </div>
 
-      {/* BOTTOM ZONE (~80px fixed height): Context hint + Call it! + Abilities */}
+      {/* BOTTOM ACTION BAR */}
       <ActionBar
         view={view}
         isMyTurn={isMyTurn}

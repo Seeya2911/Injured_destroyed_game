@@ -5,6 +5,7 @@ const THEME_KEY = 'injured_destroyed_theme_v1';
 const MUTE_KEY = 'injured_destroyed_muted_v1';
 const NOTES_PREFIX = 'injured_destroyed_notes_v2';
 const TUTORIAL_SEEN_KEY = 'injured_destroyed_tutorial_seen_v1';
+const CALL_LOG_COLLAPSED_KEY = 'injured_destroyed_call_log_collapsed_v1';
 
 export interface StoredSession {
   roomCode: string;
@@ -84,6 +85,22 @@ export function loadTutorialSeen(): boolean {
 export function saveTutorialSeen(seen: boolean): void {
   try {
     localStorage.setItem(TUTORIAL_SEEN_KEY, seen ? 'true' : 'false');
+  } catch {
+    // ignore
+  }
+}
+
+export function loadCallLogCollapsed(): boolean {
+  try {
+    return localStorage.getItem(CALL_LOG_COLLAPSED_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function saveCallLogCollapsed(collapsed: boolean): void {
+  try {
+    localStorage.setItem(CALL_LOG_COLLAPSED_KEY, collapsed ? 'true' : 'false');
   } catch {
     // ignore
   }
