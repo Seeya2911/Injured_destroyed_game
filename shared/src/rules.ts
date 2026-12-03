@@ -1,6 +1,5 @@
 import {
   ALL_CELLS,
-  areAdjacent,
   getAdjacentCells,
   getColCells,
   getRowCells,
@@ -9,7 +8,8 @@ import {
   isValidRowLetter,
 } from './coords.js';
 import {
-  DEFAULT_ROOM_SETTINGS,
+  ADVANCED_DEFAULT_LIMITS,
+  CLASSIC_LIMITS,
   TOTAL_UNITS_PER_PLAYER,
   UNIT_META,
   UNIT_ROSTER_COUNTS,
@@ -22,11 +22,13 @@ import {
   type ColNumber,
   type GameIntent,
   type GameState,
+  type InjuredCounts,
   type PlayerIndex,
   type PlayerState,
   type PublicLogEntry,
   type ReplayBoardSnapshot,
   type ReplayFrame,
+  type RoomLimits,
   type RoomSettings,
   type RowLetter,
   type RuleResult,
@@ -40,34 +42,100 @@ export function oppositePlayer(index: PlayerIndex): PlayerIndex {
   return index === 0 ? 1 : 0;
 }
 
-export function createEmptyPlayerState(index: PlayerIndex, connected = true): PlayerState {
+export function createEmptyPlayerState(
+  index: PlayerIndex,
+  connected = true,
+  limits: RoomLimits = CLASSIC_LIMITS
+): PlayerState {
   return {
     index,
     connected,
     ready: false,
     wantsRematch: false,
     units: [],
-    mine: null,
-    decoy: null,
+    mines: [],
+    decoys: [],
     calledOpponentCells: {},
-    usedAbilities: {
-      submarineRelocate: false,
-      tankScan: false,
-      mine: false,
-      decoy: false,
+    abilityCounts: {
+      minesLeft: limits.mines,
+      decoysLeft: limits.decoys,
+      scansLeft: limits.scans,
     },
     pendingMineSkip: false,
   };
 }
 
-export function sanitizeRoomSettings(input?: Partial<RoomSettings>): RoomSettings {
+export function validateRoomSettings(
+  input?: Partial<RoomSettings>
+): { ok: true; settings: RoomSettings } | { ok: false; error: string } {
+  const ruleset = input?.ruleset === 'advanced' ? 'advanced' : 'classic';
+  const turnTimerSeconds: 0 | 30 = input?.turnTimerSeconds === 30 ? 30 : 0;
+
+  if (ruleset === 'classic') {
+    return {
+      ok: true,
+      settings: {
+        ruleset: 'classic',
+        limits: { ...CLASSIC_LIMITS },
+        turnTimerSeconds,
+      },
+    };
+  }
+
+  const rawLimits = input?.limits;
+  const mines = rawLimits?.mines ?? ADVANCED_DEFAULT_LIMITS.mines;
+  const decoys = rawLimits?.decoys ?? ADVANCED_DEFAULT_LIMITS.decoys;
+  const scans = rawLimits?.scans ?? ADVANCED_DEFAULT_LIMITS.scans;
+
+  if (!Number.isInteger(mines) || mines < 0 || mines > 5) {
+    return { ok: false, error: 'Mines limit must be an integer between 0 and 5.' };
+  }
+  if (!Number.isInteger(decoys) || decoys < 0 || decoys > 3) {
+    return { ok: false, error: 'Decoys limit must be an integer between 0 and 3.' };
+  }
+  if (!Number.isInteger(scans) || scans < 0 || scans > 3) {
+    return { ok: false, error: 'Tank scans limit must be an integer between 0 and 3.' };
+  }
+
   return {
-    submarineRelocate: input?.submarineRelocate ?? DEFAULT_ROOM_SETTINGS.submarineRelocate,
-    tankScan: input?.tankScan ?? DEFAULT_ROOM_SETTINGS.tankScan,
-    mine: input?.mine ?? DEFAULT_ROOM_SETTINGS.mine,
-    decoy: input?.decoy ?? DEFAULT_ROOM_SETTINGS.decoy,
-    turnTimerSeconds: input?.turnTimerSeconds === 30 ? 30 : 0,
+    ok: true,
+    settings: {
+      ruleset: 'advanced',
+      limits: { mines, decoys, scans },
+      turnTimerSeconds,
+    },
   };
+}
+
+export function sanitizeRoomSettings(input?: Partial<RoomSettings>): RoomSettings {
+  const ruleset = input?.ruleset === 'advanced' ? 'advanced' : 'classic';
+  const turnTimerSeconds: 0 | 30 = input?.turnTimerSeconds === 30 ? 30 : 0;
+  if (ruleset === 'classic') {
+    return {
+      ruleset: 'classic',
+      limits: { ...CLASSIC_LIMITS },
+      turnTimerSeconds,
+    };
+  }
+  const clamp = (val: unknown, fallback: number, max: number) => {
+    const n = typeof val === 'number' && Number.isFinite(val) ? Math.round(val) : fallback;
+    return Math.max(0, Math.min(max, n));
+  };
+  return {
+    ruleset: 'advanced',
+    limits: {
+      mines: clamp(input?.limits?.mines, ADVANCED_DEFAULT_LIMITS.mines, 5),
+      decoys: clamp(input?.limits?.decoys, ADVANCED_DEFAULT_LIMITS.decoys, 3),
+      scans: clamp(input?.limits?.scans, ADVANCED_DEFAULT_LIMITS.scans, 3),
+    },
+    turnTimerSeconds,
+  };
+}
+
+export function normalizeBotDifficulty(raw?: string): BotDifficulty {
+  if (raw === 'easy' || raw === 'casual') return 'easy';
+  if (raw === 'hard' || raw === 'tactical') return 'hard';
+  return 'medium';
 }
 
 export function createInitialGameState(
@@ -76,17 +144,21 @@ export function createInitialGameState(
   startingPlayer: PlayerIndex = 0,
   options?: { isBotMatch?: boolean; botDifficulty?: BotDifficulty }
 ): GameState {
+  const sanitized = sanitizeRoomSettings(settings);
+  const isBotMatch = Boolean(options?.isBotMatch);
   return {
     roomCode,
     gameNumber: 1,
     phase: 'lobby',
-    settings: sanitizeRoomSettings(settings),
-    isBotMatch: Boolean(options?.isBotMatch),
-    botDifficulty: options?.botDifficulty === 'casual' ? 'casual' : 'tactical',
-    players: [createEmptyPlayerState(0, true), null],
+    settings: sanitized,
+    isBotMatch,
+    countsForRecord: !isBotMatch,
+    botDifficulty: normalizeBotDifficulty(options?.botDifficulty),
+    players: [createEmptyPlayerState(0, true, sanitized.limits), null],
     currentTurn: startingPlayer,
     startingPlayer,
     isExtraTurn: false,
+    mineBonusTurnFor: null,
     turnNumber: 1,
     winner: null,
     turnDeadline: null,
@@ -99,7 +171,7 @@ export function createInitialGameState(
 export function joinSecondPlayer(state: GameState): GameState {
   if (state.players[1] !== null) return state;
   const next = cloneState(state);
-  next.players[1] = createEmptyPlayerState(1, true);
+  next.players[1] = createEmptyPlayerState(1, true, next.settings.limits);
   next.phase = 'setup';
   return next;
 }
@@ -232,8 +304,8 @@ export function setPlayerReady(
 
 export function isCellOccupiedByPlayer(player: PlayerState, cell: CellId): boolean {
   if (player.units.some((u) => u.cell === cell)) return true;
-  if (player.mine && player.mine.active && player.mine.cell === cell) return true;
-  if (player.decoy && player.decoy.active && player.decoy.cell === cell) return true;
+  if (player.mines.some((m) => m.active && m.cell === cell)) return true;
+  if (player.decoys.some((d) => d.active && d.cell === cell)) return true;
   return false;
 }
 
@@ -279,41 +351,6 @@ export function canPlaceDecoyAt(
   return { ok: true };
 }
 
-export function canRelocateSubmarine(
-  player: PlayerState,
-  opponent: PlayerState,
-  fromCell: CellId,
-  toCell: CellId
-): { ok: true } | { ok: false; error: string } {
-  if (!isValidCell(fromCell) || !isValidCell(toCell)) {
-    return { ok: false, error: 'Invalid cell coordinates.' };
-  }
-  const sub = player.units.find((u) => u.cell === fromCell && u.type === 'submarine' && u.alive);
-  if (!sub) {
-    return { ok: false, error: 'Selected cell does not contain a living Submarine.' };
-  }
-  if (!areAdjacent(fromCell, toCell)) {
-    return { ok: false, error: 'Submarine may only relocate 1 cell in any of 8 directions.' };
-  }
-  if (opponent.calledOpponentCells[toCell]) {
-    return { ok: false, error: 'Safe-move rule: cannot move to a cell already called by opponent.' };
-  }
-  if (isCellOccupiedByPlayer(player, toCell)) {
-    return { ok: false, error: 'Destination cell already holds a unit or trap.' };
-  }
-  return { ok: true };
-}
-
-export function getValidSubmarineTargets(
-  player: PlayerState,
-  opponent: PlayerState,
-  fromCell: CellId
-): CellId[] {
-  return getAdjacentCells(fromCell).filter(
-    (candidate) => canRelocateSubmarine(player, opponent, fromCell, candidate).ok
-  );
-}
-
 export function applyIntent(
   state: GameState,
   playerIndex: PlayerIndex,
@@ -326,8 +363,6 @@ export function applyIntent(
   switch (intent.type) {
     case 'call':
       return applyCallCell(state, playerIndex, intent.cell, now);
-    case 'submarine_relocate':
-      return applySubmarineRelocate(state, playerIndex, intent.fromCell, intent.toCell, now);
     case 'tank_scan':
       return applyTankScan(state, playerIndex, intent.axis, intent.target, now);
     case 'place_mine':
@@ -368,50 +403,69 @@ export function applyCallCell(
 
   // 1. Check live real unit at cell
   const hitUnit = defender.units.find((u) => u.cell === cell && u.alive);
+  const hitMine = !hitUnit
+    ? defender.mines.find((m) => m.active && m.cell === cell)
+    : undefined;
+  const hitDecoy = !hitUnit && !hitMine
+    ? defender.decoys.find((d) => d.active && d.cell === cell)
+    : undefined;
+
   if (hitUnit) {
     hitUnit.alive = false;
     hitUnit.destroyedTurn = currentTurnNumber;
     hit = 'unit';
     destroyedUnitType = hitUnit.type;
     extraTurn = true;
-  } else if (defender.mine && defender.mine.active && defender.mine.cell === cell) {
+  } else if (hitMine) {
     // 2. Check active Mine
-    defender.mine.active = false;
-    defender.mine.triggeredTurn = currentTurnNumber;
+    hitMine.active = false;
+    hitMine.triggeredTurn = currentTurnNumber;
     hit = 'mine';
     // Mine triggers skip of next normal turn (boolean flag => no stacking even during extra turn)
     attacker.pendingMineSkip = true;
     extraTurn = false;
-  } else if (defender.decoy && defender.decoy.active && defender.decoy.cell === cell) {
+  } else if (hitDecoy) {
     // 3. Check active Decoy
-    defender.decoy.active = false;
-    defender.decoy.revealedTurn = currentTurnNumber;
-    decoyFakeType = defender.decoy.fakeType;
+    hitDecoy.active = false;
+    hitDecoy.revealedTurn = currentTurnNumber;
+    decoyFakeType = hitDecoy.fakeType;
     hit = 'decoy';
     extraTurn = false;
   }
 
-  // 4. "Is anything else injured?" check (8-neighbors: live real units + active decoys; never destroyed units, never mines)
-  const injuredSet = new Set<UnitType>();
+  // 4. Count live units + active decoys in the 8 surrounding cells (destroyed units & mines excluded)
+  const rawCounts: Record<UnitType, number> = {
+    submarine: 0,
+    tank: 0,
+    firefighter: 0,
+    army: 0,
+  };
   for (const neighbor of getAdjacentCells(cell)) {
     const neighborUnit = defender.units.find((u) => u.cell === neighbor && u.alive);
     if (neighborUnit) {
-      injuredSet.add(neighborUnit.type);
+      rawCounts[neighborUnit.type] += 1;
     }
-    if (defender.decoy && defender.decoy.active && defender.decoy.cell === neighbor) {
-      injuredSet.add(defender.decoy.fakeType);
+    for (const d of defender.decoys) {
+      if (d.active && d.cell === neighbor) {
+        rawCounts[d.fakeType] += 1;
+      }
     }
   }
-  const injuredTypes = UNIT_TYPES.filter((t) => injuredSet.has(t));
+  const injuredCounts: InjuredCounts = {};
+  for (const t of UNIT_TYPES) {
+    if (rawCounts[t] > 0) {
+      injuredCounts[t] = rawCounts[t];
+    }
+  }
 
-  const summaryText = formatCallSummary(hit, destroyedUnitType, injuredTypes);
+  const summaryText = formatCallSummary(hit, destroyedUnitType, injuredCounts);
 
   const callRecord: CalledCellRecord = {
     cell,
     turnNumber: currentTurnNumber,
     hit,
     ...(destroyedUnitType ? { destroyedUnitType } : {}),
-    injuredTypes,
+    injuredCounts,
     summaryText,
   };
   attacker.calledOpponentCells[cell] = callRecord;
@@ -433,7 +487,7 @@ export function applyCallCell(
     cell,
     hit,
     ...(destroyedUnitType ? { destroyedUnitType } : {}),
-    injuredTypes,
+    injuredCounts,
     extraTurn: next.phase === 'playing' ? extraTurn : false,
     timestamp: now,
   };
@@ -447,7 +501,7 @@ export function applyCallCell(
     cell,
     hit,
     ...(destroyedUnitType ? { destroyedUnitType } : {}),
-    injuredTypes,
+    injuredCounts,
     extraTurn: next.phase === 'playing' ? extraTurn : false,
     ...(decoyFakeType ? { decoyFakeType } : {}),
     boards: captureReplayBoards(next),
@@ -480,60 +534,6 @@ export function applyCallCell(
   return { ok: true, state: next, event: logEntry, turnSkippedByMine: skipped };
 }
 
-export function applySubmarineRelocate(
-  state: GameState,
-  playerIndex: PlayerIndex,
-  fromCell: CellId,
-  toCell: CellId,
-  now = Date.now()
-): RuleResult {
-  const precheck = assertActiveTurn(state, playerIndex);
-  if (!precheck.ok) return precheck;
-  if (!state.settings.submarineRelocate) {
-    return { ok: false, error: 'Submarine Relocate is disabled in this room.' };
-  }
-
-  const next = cloneState(state);
-  const player = next.players[playerIndex]!;
-  const opponent = next.players[oppositePlayer(playerIndex)]!;
-
-  if (player.usedAbilities.submarineRelocate) {
-    return { ok: false, error: 'Submarine Relocate has already been used this game.' };
-  }
-
-  const valid = canRelocateSubmarine(player, opponent, fromCell, toCell);
-  if (!valid.ok) return valid;
-
-  const sub = player.units.find((u) => u.cell === fromCell && u.type === 'submarine' && u.alive)!;
-  sub.cell = toCell;
-  player.usedAbilities.submarineRelocate = true;
-
-  const currentTurnNumber = next.turnNumber;
-  const logEntry: PublicLogEntry = {
-    id: `log-${currentTurnNumber}-${next.logs.length + 1}`,
-    turnNumber: currentTurnNumber,
-    actor: playerIndex,
-    kind: 'submarine_relocate',
-    timestamp: now,
-  };
-  next.logs.unshift(logEntry);
-
-  const skipped = advanceTurn(next, playerIndex, false, now);
-  pushAbilityReplayFrame(
-    next,
-    {
-      turnNumber: currentTurnNumber,
-      actor: playerIndex,
-      kind: 'submarine_relocate',
-      fromCell,
-      toCell,
-      boards: captureReplayBoards(next),
-    },
-    skipped
-  );
-  return { ok: true, state: next, event: logEntry, turnSkippedByMine: skipped };
-}
-
 export function applyTankScan(
   state: GameState,
   playerIndex: PlayerIndex,
@@ -543,7 +543,7 @@ export function applyTankScan(
 ): RuleResult {
   const precheck = assertActiveTurn(state, playerIndex);
   if (!precheck.ok) return precheck;
-  if (!state.settings.tankScan) {
+  if (state.settings.limits.scans <= 0) {
     return { ok: false, error: 'Tank Scan is disabled in this room.' };
   }
 
@@ -551,11 +551,11 @@ export function applyTankScan(
   const player = next.players[playerIndex]!;
   const opponent = next.players[oppositePlayer(playerIndex)]!;
 
-  if (player.usedAbilities.tankScan) {
-    return { ok: false, error: 'Tank Scan has already been used this game.' };
+  if (player.abilityCounts.scansLeft <= 0) {
+    return { ok: false, error: 'No scans left.' };
   }
   if (!player.units.some((u) => u.type === 'tank' && u.alive)) {
-    return { ok: false, error: 'Tank Scan requires at least one living Tank.' };
+    return { ok: false, error: 'No living tank.' };
   }
 
   let lineCells: CellId[];
@@ -576,7 +576,7 @@ export function applyTankScan(
   const lineSet = new Set<string>(lineCells);
   // Real living units only; decoys and mines excluded!
   const detected = opponent.units.some((u) => u.alive && lineSet.has(u.cell));
-  player.usedAbilities.tankScan = true;
+  player.abilityCounts.scansLeft -= 1;
 
   const currentTurnNumber = next.turnNumber;
   const logEntry: PublicLogEntry = {
@@ -616,7 +616,7 @@ export function applyPlaceMine(
 ): RuleResult {
   const precheck = assertActiveTurn(state, playerIndex);
   if (!precheck.ok) return precheck;
-  if (!state.settings.mine) {
+  if (state.settings.limits.mines <= 0) {
     return { ok: false, error: 'Mines are disabled in this room.' };
   }
 
@@ -624,20 +624,20 @@ export function applyPlaceMine(
   const player = next.players[playerIndex]!;
   const opponent = next.players[oppositePlayer(playerIndex)]!;
 
-  if (player.usedAbilities.mine) {
-    return { ok: false, error: 'You have already used your Mine this game.' };
+  if (player.abilityCounts.minesLeft <= 0) {
+    return { ok: false, error: 'No mines left.' };
   }
 
   const valid = canPlaceMineAt(player, opponent, cell);
   if (!valid.ok) return valid;
 
   const currentTurnNumber = next.turnNumber;
-  player.mine = {
+  player.mines.push({
     cell,
     active: true,
     placedTurn: currentTurnNumber,
-  };
-  player.usedAbilities.mine = true;
+  });
+  player.abilityCounts.minesLeft -= 1;
 
   const logEntry: PublicLogEntry = {
     id: `log-${currentTurnNumber}-${next.logs.length + 1}`,
@@ -672,7 +672,7 @@ export function applyPlaceDecoy(
 ): RuleResult {
   const precheck = assertActiveTurn(state, playerIndex);
   if (!precheck.ok) return precheck;
-  if (!state.settings.decoy) {
+  if (state.settings.limits.decoys <= 0) {
     return { ok: false, error: 'Decoys are disabled in this room.' };
   }
   if (!UNIT_TYPES.includes(fakeType)) {
@@ -683,21 +683,21 @@ export function applyPlaceDecoy(
   const player = next.players[playerIndex]!;
   const opponent = next.players[oppositePlayer(playerIndex)]!;
 
-  if (player.usedAbilities.decoy) {
-    return { ok: false, error: 'You have already used your Decoy this game.' };
+  if (player.abilityCounts.decoysLeft <= 0) {
+    return { ok: false, error: 'No decoys left.' };
   }
 
   const valid = canPlaceDecoyAt(player, opponent, cell);
   if (!valid.ok) return valid;
 
   const currentTurnNumber = next.turnNumber;
-  player.decoy = {
+  player.decoys.push({
     cell,
     fakeType,
     active: true,
     placedTurn: currentTurnNumber,
-  };
-  player.usedAbilities.decoy = true;
+  });
+  player.abilityCounts.decoysLeft -= 1;
 
   const logEntry: PublicLogEntry = {
     id: `log-${currentTurnNumber}-${next.logs.length + 1}`,
@@ -774,6 +774,7 @@ export function requestRematch(state: GameState, playerIndex: PlayerIndex): Rule
     next.startingPlayer = nextStarter;
     next.currentTurn = nextStarter;
     next.isExtraTurn = false;
+    next.mineBonusTurnFor = null;
     next.turnNumber = 1;
     next.winner = null;
     next.turnDeadline = null;
@@ -781,11 +782,34 @@ export function requestRematch(state: GameState, playerIndex: PlayerIndex): Rule
     next.replayInitialBoards = null;
     next.replayFrames = [];
     next.players = [
-      createEmptyPlayerState(0, p0.connected),
-      createEmptyPlayerState(1, p1.connected),
+      createEmptyPlayerState(0, p0.connected, next.settings.limits),
+      createEmptyPlayerState(1, p1.connected, next.settings.limits),
     ];
   }
 
+  return { ok: true, state: next };
+}
+
+export function cancelRematch(state: GameState, playerIndex: PlayerIndex): RuleResult {
+  if (state.phase !== 'finished') {
+    return { ok: false, error: 'Game is not finished.' };
+  }
+  const player = state.players[playerIndex];
+  if (!player) return { ok: false, error: 'Player slot is empty.' };
+  const next = cloneState(state);
+  next.players[playerIndex]!.wantsRematch = false;
+  return { ok: true, state: next };
+}
+
+export function declineRematch(state: GameState, playerIndex: PlayerIndex): RuleResult {
+  if (state.phase !== 'finished') {
+    return { ok: false, error: 'Game is not finished.' };
+  }
+  const player = state.players[playerIndex];
+  if (!player) return { ok: false, error: 'Player slot is empty.' };
+  const next = cloneState(state);
+  if (next.players[0]) next.players[0].wantsRematch = false;
+  if (next.players[1]) next.players[1].wantsRematch = false;
   return { ok: true, state: next };
 }
 
@@ -801,7 +825,6 @@ export function projectStateForPlayer(
   const oppIndex = oppositePlayer(playerIndex);
   const opponent = state.players[oppIndex];
 
-  const hasLivingSubmarine = me.units.some((u) => u.type === 'submarine' && u.alive);
   const hasLivingTank = me.units.some((u) => u.type === 'tank' && u.alive);
   const isMyTurn = state.phase === 'playing' && state.currentTurn === playerIndex;
 
@@ -818,22 +841,31 @@ export function projectStateForPlayer(
     };
   });
 
-  const canAnyAbilityBase = (enabledByRoom: boolean, used: boolean): string | undefined => {
-    if (!enabledByRoom) return 'Disabled in room settings';
-    if (used) return 'Already used this game';
-    if (state.phase !== 'playing') return 'Available once the game starts';
-    if (!isMyTurn) return 'Wait for your turn';
-    return undefined;
-  };
-
   const buildAbility = (
-    enabledByRoom: boolean,
-    used: boolean,
+    limit: number,
+    remaining: number,
+    emptyReason: string,
     extraReason?: string
   ): ClientAbilityAvailability => {
-    const baseReason = canAnyAbilityBase(enabledByRoom, used);
-    const reasonIfDisabled = baseReason ?? extraReason;
+    const enabledByRoom = limit > 0;
+    const used = remaining <= 0;
+    let reasonIfDisabled: string | undefined;
+    if (!enabledByRoom) {
+      reasonIfDisabled =
+        state.settings.ruleset === 'classic' ? 'Turned off in Classic' : 'Disabled in room';
+    } else if (used) {
+      reasonIfDisabled = emptyReason;
+    } else if (state.phase !== 'playing') {
+      reasonIfDisabled = 'Available once the game starts';
+    } else if (!isMyTurn) {
+      reasonIfDisabled = 'Wait for your turn';
+    } else if (extraReason) {
+      reasonIfDisabled = extraReason;
+    }
+
     return {
+      remaining,
+      limit,
       used,
       enabledByRoom,
       canUseNow: !reasonIfDisabled,
@@ -845,8 +877,13 @@ export function projectStateForPlayer(
     roomCode: state.roomCode,
     gameNumber: state.gameNumber,
     phase: state.phase,
-    settings: { ...state.settings },
+    settings: {
+      ruleset: state.settings.ruleset,
+      limits: { ...state.settings.limits },
+      turnTimerSeconds: state.settings.turnTimerSeconds,
+    },
     isBotMatch: state.isBotMatch,
+    countsForRecord: state.countsForRecord,
     botDifficulty: state.botDifficulty,
     you: playerIndex,
     opponentJoined: opponent !== null,
@@ -857,14 +894,15 @@ export function projectStateForPlayer(
     yourWantsRematch: me.wantsRematch,
     currentTurn: state.currentTurn,
     isExtraTurn: state.isExtraTurn,
+    mineBonusTurn: state.mineBonusTurnFor === playerIndex,
     turnNumber: state.turnNumber,
     winner: state.winner,
     turnDeadline: state.turnDeadline,
     serverNow: now,
     fairGrid: {
       units: me.units.map((u) => ({ ...u })),
-      mine: me.mine ? { ...me.mine } : null,
-      decoy: me.decoy ? { ...me.decoy } : null,
+      mines: me.mines.map((m) => ({ ...m })),
+      decoys: me.decoys.map((d) => ({ ...d })),
       incomingCalls: opponent ? cloneCallMap(opponent.calledOpponentCells) : {},
     },
     roughGrid: {
@@ -873,26 +911,31 @@ export function projectStateForPlayer(
     yourRoster: me.units.map((u) => ({ ...u })),
     opponentRoster,
     yourAbilities: {
-      submarineRelocate: buildAbility(
-        state.settings.submarineRelocate,
-        me.usedAbilities.submarineRelocate,
-        hasLivingSubmarine ? undefined : 'Requires a living Submarine'
-      ),
       tankScan: buildAbility(
-        state.settings.tankScan,
-        me.usedAbilities.tankScan,
-        hasLivingTank ? undefined : 'Requires a living Tank'
+        state.settings.limits.scans,
+        me.abilityCounts.scansLeft,
+        'No scans left',
+        hasLivingTank ? undefined : 'No living tank'
       ),
-      mine: buildAbility(state.settings.mine, me.usedAbilities.mine),
-      decoy: buildAbility(state.settings.decoy, me.usedAbilities.decoy),
+      mine: buildAbility(
+        state.settings.limits.mines,
+        me.abilityCounts.minesLeft,
+        'No mines left'
+      ),
+      decoy: buildAbility(
+        state.settings.limits.decoys,
+        me.abilityCounts.decoysLeft,
+        'No decoys left'
+      ),
     },
+    abilityCounts: { ...me.abilityCounts },
     pendingMineSkip: {
       you: me.pendingMineSkip,
       opponent: opponent?.pendingMineSkip ?? false,
     },
     logs: state.logs.map((l) => ({
       ...l,
-      ...(l.injuredTypes ? { injuredTypes: [...l.injuredTypes] } : {}),
+      ...(l.injuredCounts ? { injuredCounts: { ...l.injuredCounts } } : {}),
     })),
     replay:
       state.phase === 'finished' && state.replayInitialBoards
@@ -903,7 +946,7 @@ export function projectStateForPlayer(
             ],
             frames: state.replayFrames.map((f) => ({
               ...f,
-              ...(f.injuredTypes ? { injuredTypes: [...f.injuredTypes] } : {}),
+              ...(f.injuredCounts ? { injuredCounts: { ...f.injuredCounts } } : {}),
               boards: [cloneSnapshot(f.boards[0]), cloneSnapshot(f.boards[1])],
             })),
           }
@@ -911,15 +954,26 @@ export function projectStateForPlayer(
   };
 }
 
+export function formatInjuredCountsPhrase(injuredCounts?: InjuredCounts): string {
+  if (!injuredCounts) return '';
+  const parts: string[] = [];
+  for (const t of UNIT_TYPES) {
+    const count = injuredCounts[t] ?? 0;
+    if (count === 1) {
+      parts.push(`${UNIT_META[t].label} injured`);
+    } else if (count >= 2) {
+      parts.push(`${count} ${UNIT_META[t].pluralLabel} injured`);
+    }
+  }
+  return parts.join(', ');
+}
+
 export function formatCallSummary(
   hit: CalledCellRecord['hit'],
   destroyedUnitType: UnitType | undefined,
-  injuredTypes: UnitType[]
+  injuredCounts: InjuredCounts
 ): string {
-  const injuredPhrase =
-    injuredTypes.length > 0
-      ? injuredTypes.map((t) => UNIT_META[t].injuredStamp).join(', ')
-      : '';
+  const injuredPhrase = formatInjuredCountsPhrase(injuredCounts);
 
   if (hit === 'unit' && destroyedUnitType) {
     const base = `${UNIT_META[destroyedUnitType].label} destroyed`;
@@ -961,6 +1015,7 @@ function advanceTurn(
   if (extraTurn) {
     state.currentTurn = actor;
     state.isExtraTurn = true;
+    state.mineBonusTurnFor = null;
     state.turnNumber += 1;
   } else {
     const nextPlayer = oppositePlayer(actor);
@@ -978,10 +1033,12 @@ function advanceTurn(
       });
       state.currentTurn = actor;
       state.isExtraTurn = false;
+      state.mineBonusTurnFor = actor;
       state.turnNumber += 1;
     } else {
       state.currentTurn = nextPlayer;
       state.isExtraTurn = false;
+      state.mineBonusTurnFor = null;
       state.turnNumber += 1;
     }
   }
@@ -1017,8 +1074,8 @@ function snapshotBoard(
 ): ReplayBoardSnapshot {
   return {
     units: player.units.map((u) => ({ ...u })),
-    mine: player.mine ? { ...player.mine } : null,
-    decoy: player.decoy ? { ...player.decoy } : null,
+    mines: player.mines.map((m) => ({ ...m })),
+    decoys: player.decoys.map((d) => ({ ...d })),
     incomingCalls: cloneCallMap(incomingCalls),
   };
 }
@@ -1037,7 +1094,7 @@ function cloneCallMap(map: Record<string, CalledCellRecord>): Record<string, Cal
   for (const [k, v] of Object.entries(map)) {
     out[k] = {
       ...v,
-      injuredTypes: [...v.injuredTypes],
+      injuredCounts: { ...v.injuredCounts },
     };
   }
   return out;
@@ -1046,8 +1103,8 @@ function cloneCallMap(map: Record<string, CalledCellRecord>): Record<string, Cal
 function cloneSnapshot(snap: ReplayBoardSnapshot): ReplayBoardSnapshot {
   return {
     units: snap.units.map((u) => ({ ...u })),
-    mine: snap.mine ? { ...snap.mine } : null,
-    decoy: snap.decoy ? { ...snap.decoy } : null,
+    mines: snap.mines.map((m) => ({ ...m })),
+    decoys: snap.decoys.map((d) => ({ ...d })),
     incomingCalls: cloneCallMap(snap.incomingCalls),
   };
 }
@@ -1055,21 +1112,25 @@ function cloneSnapshot(snap: ReplayBoardSnapshot): ReplayBoardSnapshot {
 function cloneState(state: GameState): GameState {
   return {
     ...state,
-    settings: { ...state.settings },
+    settings: {
+      ruleset: state.settings.ruleset,
+      limits: { ...state.settings.limits },
+      turnTimerSeconds: state.settings.turnTimerSeconds,
+    },
     players: [
       state.players[0] ? clonePlayer(state.players[0]) : null,
       state.players[1] ? clonePlayer(state.players[1]) : null,
     ],
     logs: state.logs.map((l) => ({
       ...l,
-      ...(l.injuredTypes ? { injuredTypes: [...l.injuredTypes] } : {}),
+      ...(l.injuredCounts ? { injuredCounts: { ...l.injuredCounts } } : {}),
     })),
     replayInitialBoards: state.replayInitialBoards
       ? [cloneSnapshot(state.replayInitialBoards[0]), cloneSnapshot(state.replayInitialBoards[1])]
       : null,
     replayFrames: state.replayFrames.map((f) => ({
       ...f,
-      ...(f.injuredTypes ? { injuredTypes: [...f.injuredTypes] } : {}),
+      ...(f.injuredCounts ? { injuredCounts: { ...f.injuredCounts } } : {}),
       boards: [cloneSnapshot(f.boards[0]), cloneSnapshot(f.boards[1])],
     })),
   };
@@ -1079,9 +1140,9 @@ function clonePlayer(p: PlayerState): PlayerState {
   return {
     ...p,
     units: p.units.map((u) => ({ ...u })),
-    mine: p.mine ? { ...p.mine } : null,
-    decoy: p.decoy ? { ...p.decoy } : null,
+    mines: p.mines.map((m) => ({ ...m })),
+    decoys: p.decoys.map((d) => ({ ...d })),
     calledOpponentCells: cloneCallMap(p.calledOpponentCells),
-    usedAbilities: { ...p.usedAbilities },
+    abilityCounts: { ...p.abilityCounts },
   };
 }

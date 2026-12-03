@@ -1,4 +1,5 @@
 import {
+  UNIT_TYPES,
   getAdjacentCells,
   type CalledCellRecord,
   type CellId,
@@ -45,7 +46,7 @@ export const NOTE_OPTIONS: readonly NoteOptionDefinition[] = [
     kind: 'maybe_submarine',
     label: 'Maybe Submarine',
     unitType: 'submarine',
-    tooltip: 'Mark cells where an enemy Submarine might be hiding (cleared if it relocates).',
+    tooltip: 'Mark cells where an enemy Submarine might be hiding.',
   },
   {
     kind: 'maybe_tank',
@@ -163,52 +164,18 @@ export function applyInjuredNeighborsShortcut(
   return { next, markedCount: targets.length };
 }
 
-export function applySubmarineRelocationToNotes(prev: ClientNotesMap): {
-  next: ClientNotesMap;
-  erasedSubCount: number;
-  outdatedEmptyCount: number;
-} {
-  const next: ClientNotesMap = {};
-  let erasedSubCount = 0;
-  let outdatedEmptyCount = 0;
-
-  for (const [cell, note] of Object.entries(prev)) {
-    if (note.kind === 'maybe_submarine') {
-      erasedSubCount += 1;
-      continue;
-    }
-    if (note.kind === 'empty' && note.fromNothingShortcut) {
-      outdatedEmptyCount += 1;
-      next[cell] = { ...note, outdated: true };
-      continue;
-    }
-    next[cell] = note;
-  }
-
-  return { next, erasedSubCount, outdatedEmptyCount };
+export interface InjuredEntry {
+  type: UnitType;
+  count: number;
 }
 
-export function getLatestOpponentRelocateTurn(logs: PublicLogEntry[], you: 0 | 1): number {
-  let maxTurn = 0;
-  for (const entry of logs) {
-    if (entry.kind === 'submarine_relocate' && entry.actor !== you) {
-      if (entry.turnNumber > maxTurn) maxTurn = entry.turnNumber;
-    }
-  }
-  return maxTurn;
-}
-
-export function getEffectiveInjuredTypes(
-  call: CalledCellRecord,
-  latestOppRelocateTurn: number
-): { visible: UnitType[]; erasedSubmarineClue: boolean } {
-  if (latestOppRelocateTurn > 0 && call.turnNumber < latestOppRelocateTurn) {
-    const hadSub = call.injuredTypes.includes('submarine');
-    return {
-      visible: call.injuredTypes.filter((t) => t !== 'submarine'),
-      erasedSubmarineClue: hadSub,
-    };
-  }
-  return { visible: call.injuredTypes, erasedSubmarineClue: false };
+export function getEffectiveInjuredEntries(
+  call: CalledCellRecord
+): InjuredEntry[] {
+  const counts = call.injuredCounts ?? {};
+  return UNIT_TYPES.flatMap((type) => {
+    const count = counts[type] ?? 0;
+    return count > 0 ? [{ type, count }] : [];
+  });
 }
 

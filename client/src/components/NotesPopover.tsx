@@ -8,7 +8,7 @@ import {
 } from '@injured-destroyed/shared';
 import {
   NOTE_OPTIONS,
-  getEffectiveInjuredTypes,
+  getEffectiveInjuredEntries,
   type ClientNotesMap,
   type ManualNoteKind,
 } from '../utils/notes';
@@ -19,7 +19,6 @@ interface NotesPopoverProps {
   selectedCells: CellId[];
   calls: Record<string, CalledCellRecord>;
   notes: ClientNotesMap;
-  latestOppRelocateTurn: number;
   canUndo: boolean;
   onApplyNote: (kind: ManualNoteKind) => void;
   onClearNotes: () => void;
@@ -34,7 +33,6 @@ export function NotesPopover({
   selectedCells,
   calls,
   notes,
-  latestOppRelocateTurn,
   canUndo,
   onApplyNote,
   onClearNotes,
@@ -51,7 +49,7 @@ export function NotesPopover({
   const singleNote = singleCell ? notes[singleCell] : undefined;
 
   const effectiveInjured = singleCall
-    ? getEffectiveInjuredTypes(singleCall, latestOppRelocateTurn).visible
+    ? getEffectiveInjuredEntries(singleCall)
     : [];
 
   const uncalledNeighborsCount = singleCell
@@ -189,13 +187,19 @@ export function NotesPopover({
               </button>
             )}
 
-            {effectiveInjured.map((unitType) => {
-              const label = UNIT_META[unitType].label;
+            {effectiveInjured.map(({ type: unitType, count }) => {
+              const meta = UNIT_META[unitType];
+              const label = meta.label;
+              const shortcutTooltip =
+                count === 1
+                  ? `${meta.label} injured means at least one ${meta.label} touches this cell`
+                  : `${count} ${meta.pluralLabel} touch this cell`;
               return (
                 <button
                   key={unitType}
                   type="button"
                   data-testid={`shortcut-mark-${unitType}`}
+                  title={shortcutTooltip}
                   disabled={unmarkedUncalledNeighborsCount === 0}
                   onClick={() => onShortcutInjured(singleCell, unitType)}
                   className="w-full px-2.5 py-1.5 rounded-lg border border-[#FFB547]/50 bg-[#FFB547]/12 font-ui text-xs font-bold text-[#FFB547] text-left flex items-center justify-between gap-2 cursor-pointer disabled:opacity-40 hover:bg-[#FFB547]/20"

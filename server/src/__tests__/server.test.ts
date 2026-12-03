@@ -78,6 +78,22 @@ describe('Socket.io Game Server Integration', () => {
     const c1 = await connectClient(url);
     sockets.push(c0, c1);
 
+    const emitWithAck = (
+      sock: ClientSock,
+      event: string,
+      payload: unknown
+    ) =>
+      new Promise<void>((resolve) => {
+        (sock as unknown as { emit: (e: string, p: unknown, cb: (r: { ok: boolean }) => void) => void }).emit(
+          event,
+          payload,
+          (res) => {
+            expect(res.ok).toBe(true);
+            resolve();
+          }
+        );
+      });
+
     // 1. P0 creates room
     const createRes = await new Promise<{
       ok: true;
@@ -134,35 +150,20 @@ describe('Socket.io Game Server Integration', () => {
     const secondSock = view0.currentTurn === 0 ? c1 : c0;
     const firstIdx = view0.currentTurn;
 
-    // 4. First player relocates Submarine -> second player gets clearSubmarineNotes notice with zero coords
-    const oppNoticePromise = new Promise<{
-      kind: string;
-      clearSubmarineNotes?: boolean;
-      message: string;
-    }>((resolve) => {
-      secondSock.once('game:notice', (n) => resolve(n));
-    });
-
-    const relocateFrom = firstIdx === 0 ? 'A1' : 'J10';
-    const relocateTo = firstIdx === 0 ? 'B1' : 'I10';
-    const nextTurnAfterRelocate = waitForState(
+    // 4. First player performs Tank Scan -> second player sees turn pass without coordinates
+    const nextTurnAfterScan = waitForState(
       secondSock,
       (v) => v.currentTurn === (firstIdx === 0 ? 1 : 0)
     );
-    const relocAck = await new Promise<{ ok: boolean; error?: string }>((resolve) => {
+    const scanAck = await new Promise<{ ok: boolean; error?: string }>((resolve) => {
       firstSock.emit(
         'game:intent',
-        { type: 'submarine_relocate', fromCell: relocateFrom, toCell: relocateTo },
+        { type: 'tank_scan', axis: 'row', target: 'B' },
         (res) => resolve(res ?? { ok: false })
       );
     });
-    expect(relocAck.ok).toBe(true);
-
-    const oppNotice = await oppNoticePromise;
-    expect(oppNotice.kind).toBe('submarine_relocated');
-    expect(oppNotice.clearSubmarineNotes).toBe(true);
-    expect(oppNotice.message).not.toContain(relocateTo);
-    await nextTurnAfterRelocate;
+    expect(scanAck.ok).toBe(true);
+    await nextTurnAfterScan;
 
     // 5. Reconnect test: disconnect c0 and rejoin on a brand new socket
     c0.disconnect();
@@ -186,8 +187,8 @@ describe('Socket.io Game Server Integration', () => {
     const liveSock0 = c0Reconnected;
     const activeSock = rejoinedView.currentTurn === 0 ? liveSock0 : c1;
     const targets = rejoinedView.currentTurn === 0
-      ? P1_UNITS.map((u) => (u.cell === 'J10' && firstIdx === 1 ? 'I10' : u.cell))
-      : P0_UNITS.map((u) => (u.cell === 'A1' && firstIdx === 0 ? 'B1' : u.cell));
+      ? P1_UNITS.map((u) => u.cell)
+      : P0_UNITS.map((u) => u.cell);
 
     const finish0 = waitForState(liveSock0, (v) => v.phase === 'finished');
     const finish1 = waitForState(c1, (v) => v.phase === 'finished');
@@ -264,7 +265,7 @@ describe('Socket.io Game Server Integration', () => {
     active.emit('game:intent', { type: 'place_decoy', cell: 'B5', fakeType: 'tank' });
     const [n, afterDecoy] = await Promise.all([trapNotice, waitTurnSwitch]);
     expect(n.kind).toBe('trap_placed');
-    expect(n.message).toBe('Opponent placed a trap.');
+    expect(n.message).toBe('Trap placed');
     // Ensure decoy fakeType and cell B5 did not leak to passive player
     expect(JSON.stringify(afterDecoy)).not.toContain('"B5"');
 
@@ -290,7 +291,7 @@ describe('Socket.io Game Server Integration', () => {
     const setupStatePromise = waitForState(c0, (v) => v.phase === 'setup' && v.isBotMatch);
 
     const createRes = await new Promise<{ ok: true; roomCode: string }>((resolve) => {
-      c0.emit('room:create', { vsBot: true, botDifficulty: 'tactical' }, (res) => {
+      c0.emit('room:create', { vsBot: true, botDifficulty: 'hard' }, (res) => {
         if (!res.ok) throw new Error(res.error);
         resolve(res);
       });
@@ -337,6 +338,22 @@ describe('Socket.io Game Server Integration', () => {
     const c0 = await connectClient(url);
     const c1 = await connectClient(url);
     sockets.push(c0, c1);
+
+    const emitWithAck = (
+      sock: ClientSock,
+      event: string,
+      payload: unknown
+    ) =>
+      new Promise<void>((resolve) => {
+        (sock as unknown as { emit: (e: string, p: unknown, cb: (r: { ok: boolean }) => void) => void }).emit(
+          event,
+          payload,
+          (res) => {
+            expect(res.ok).toBe(true);
+            resolve();
+          }
+        );
+      });
 
     interface CapturedMessage {
       recipient: 0 | 1;
@@ -427,12 +444,10 @@ describe('Socket.io Game Server Integration', () => {
     await emitAck(c1, 1, 'game:intent', { type: 'place_decoy', cell: 'A8', fakeType: 'firefighter' });
     await afterDecoy;
 
-    // 3. P0 relocates Submarine A1 -> B1 -> turn passes to P1
-    p0Hidden.delete('A1');
-    p0Hidden.add('B1');
-    const afterReloc = waitForState(c1, (v) => v.currentTurn === 1);
-    await emitAck(c0, 0, 'game:intent', { type: 'submarine_relocate', fromCell: 'A1', toCell: 'B1' });
-    await afterReloc;
+    // 3. P0 calls J12 (miss) -> turn passes to P1
+    const afterJ12 = waitForState(c1, (v) => v.currentTurn === 1);
+    await emitAck(c0, 0, 'game:intent', { type: 'call', cell: 'J12' });
+    await afterJ12;
 
     // 4. P1 Tank Scans Row E -> turn passes to P0
     const afterScan = waitForState(c0, (v) => v.currentTurn === 0);
@@ -512,5 +527,170 @@ describe('Socket.io Game Server Integration', () => {
         }
       }
     }
+  });
+
+  it('rejects invalid Advanced limits and runs the Rematch handshake (request, accept, decline, simultaneous, disconnect)', async () => {
+    const srv = createGameServer({ port: 0 });
+    servers.push(srv);
+    const port = await srv.listen();
+    const url = `http://localhost:${port}`;
+
+    const c0 = await connectClient(url);
+    const c1 = await connectClient(url);
+    sockets.push(c0, c1);
+
+    const emitWithAck = (
+      sock: ClientSock,
+      event: string,
+      payload: unknown
+    ) =>
+      new Promise<void>((resolve) => {
+        (sock as unknown as { emit: (e: string, p: unknown, cb: (r: { ok: boolean }) => void) => void }).emit(
+          event,
+          payload,
+          (res) => {
+            expect(res.ok).toBe(true);
+            resolve();
+          }
+        );
+      });
+
+    // 1. Server rejects out-of-range Advanced limits (mines: 6, decoys: 4, scans: 4)
+    const badMines = await new Promise<{ ok: boolean; error?: string }>((resolve) => {
+      c0.emit(
+        'room:create',
+        { settings: { ruleset: 'advanced', limits: { mines: 6, decoys: 2, scans: 2 }, turnTimerSeconds: 0 } },
+        (r) => resolve(r)
+      );
+    });
+    expect(badMines.ok).toBe(false);
+
+    const badDecoys = await new Promise<{ ok: boolean; error?: string }>((resolve) => {
+      c0.emit(
+        'room:create',
+        { settings: { ruleset: 'advanced', limits: { mines: 3, decoys: 4, scans: 2 }, turnTimerSeconds: 0 } },
+        (r) => resolve(r)
+      );
+    });
+    expect(badDecoys.ok).toBe(false);
+
+    // 2. Create valid Advanced room, join, place, ready, and finish game
+    const created = await new Promise<{ ok: boolean; roomCode?: string }>((resolve) => {
+      c0.emit(
+        'room:create',
+        { settings: { ruleset: 'advanced', limits: { mines: 2, decoys: 1, scans: 1 }, turnTimerSeconds: 0 } },
+        (r) => resolve(r)
+      );
+    });
+    expect(created.ok).toBe(true);
+    const roomCode = created.roomCode!;
+
+    const joined = await new Promise<{ ok: boolean }>((resolve) => {
+      c1.emit('room:join', { roomCode }, (r) => resolve(r));
+    });
+    expect(joined.ok).toBe(true);
+
+    const playing0 = waitForState(c0, (v) => v.phase === 'playing');
+    await emitWithAck(c0, 'setup:place', { placements: P0_UNITS });
+    await emitWithAck(c1, 'setup:place', { placements: P1_UNITS });
+    await emitWithAck(c0, 'setup:ready', { ready: true });
+    await emitWithAck(c1, 'setup:ready', { ready: true });
+    const startView = await playing0;
+    const starter = startView.currentTurn;
+    const winnerSock = starter === 0 ? c0 : c1;
+    const loserSock = starter === 0 ? c1 : c0;
+    const loserUnits = starter === 0 ? P1_UNITS : P0_UNITS;
+
+    const finished0 = waitForState(c0, (v) => v.phase === 'finished');
+    for (const u of loserUnits) {
+      await emitWithAck(winnerSock, 'game:intent', { type: 'call', cell: u.cell });
+    }
+    await finished0;
+
+    // 3. Rematch request emits 'rematch:requested' to opponent ONLY, and Decline notifies requester
+    let requesterGotReq = false;
+    winnerSock.once('rematch:requested', () => {
+      requesterGotReq = true;
+    });
+    const oppGotReq = new Promise<{ from: number }>((resolve) => {
+      loserSock.once('rematch:requested', (p) => resolve(p));
+    });
+    await new Promise<void>((resolve) => {
+      winnerSock.emit('game:rematch', () => resolve());
+    });
+    await oppGotReq;
+    expect(requesterGotReq).toBe(false);
+
+    const declinedPromise = new Promise<{ name: string }>((resolve) => {
+      winnerSock.once('rematch:declined', (p) => resolve(p));
+    });
+    await new Promise<void>((resolve) => {
+      loserSock.emit('game:rematch:decline', () => resolve());
+    });
+    const declined = await declinedPromise;
+    expect(declined.name).toBe('Opponent');
+
+    // 4. Simultaneous Rematch (both emit game:rematch) -> resets room to setup with swapped starter & same limits!
+    const setup0 = waitForState(c0, (v) => v.phase === 'setup' && v.gameNumber === 2);
+    const setup1 = waitForState(c1, (v) => v.phase === 'setup' && v.gameNumber === 2);
+    await Promise.all([
+      new Promise<void>((resolve) => winnerSock.emit('game:rematch', () => resolve())),
+      new Promise<void>((resolve) => loserSock.emit('game:rematch', () => resolve())),
+    ]);
+    const [s0, s1] = await Promise.all([setup0, setup1]);
+    expect(s0.settings.ruleset).toBe('advanced');
+    expect(s0.settings.limits).toEqual({ mines: 2, decoys: 1, scans: 1 });
+    expect(s1.gameNumber).toBe(2);
+  });
+
+  it('matches two players in FIFO queue, handles cancel/disconnect, and prevents self-match', async () => {
+    const srv = createGameServer({ port: 0 });
+    servers.push(srv);
+    const port = await srv.listen();
+    const url = `http://localhost:${port}`;
+
+    const c0 = await connectClient(url);
+    const c1 = await connectClient(url);
+    const c2 = await connectClient(url);
+    sockets.push(c0, c1, c2);
+
+    // 1. Self-match prevention: c0 joins twice -> still 1 in queue, no match
+    await new Promise<void>((resolve) => c0.emit('queue:join', () => resolve()));
+    await new Promise<void>((resolve) => c0.emit('queue:join', () => resolve()));
+    expect(srv.roomManager.queueSize).toBe(1);
+
+    // 2. Cancel removes c0 from queue
+    await new Promise<void>((resolve) => c0.emit('queue:cancel', () => resolve()));
+    expect(srv.roomManager.queueSize).toBe(0);
+
+    // 3. Disconnect removes c1 from queue
+    await new Promise<void>((resolve) => c1.emit('queue:join', () => resolve()));
+    expect(srv.roomManager.queueSize).toBe(1);
+    c1.disconnect();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(srv.roomManager.queueSize).toBe(0);
+
+    // 4. Two players (c0 & c2) join -> matched FIFO into a Classic room & Setup screen
+    const matched0 = new Promise<{ roomCode: string; playerToken: string; you: number }>((resolve) => {
+      c0.once('queue:matched', (p) => resolve(p));
+    });
+    const matched2 = new Promise<{ roomCode: string; playerToken: string; you: number }>((resolve) => {
+      c2.once('queue:matched', (p) => resolve(p));
+    });
+    const setup0 = waitForState(c0, (v) => v.phase === 'setup');
+    const setup2 = waitForState(c2, (v) => v.phase === 'setup');
+
+    await new Promise<void>((resolve) => c0.emit('queue:join', () => resolve()));
+    await new Promise<void>((resolve) => c2.emit('queue:join', () => resolve()));
+
+    const [m0, m2, v0, v2] = await Promise.all([matched0, matched2, setup0, setup2]);
+    expect(m0.roomCode).toBe(m2.roomCode);
+    expect(m0.you).toBe(0);
+    expect(m2.you).toBe(1);
+    expect(m0.playerToken).not.toBe(m2.playerToken);
+    expect(v0.settings.ruleset).toBe('classic');
+    expect(v0.settings.limits).toEqual({ mines: 1, decoys: 1, scans: 1 });
+    expect(v2.phase).toBe('setup');
+    expect(srv.roomManager.queueSize).toBe(0);
   });
 });

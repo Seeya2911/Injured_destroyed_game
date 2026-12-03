@@ -1,12 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   Bomb,
   ChevronLeft,
   ChevronRight,
-  Crosshair,
   HelpCircle,
   Sparkles,
-  Trophy,
   X,
 } from 'lucide-react';
 import {
@@ -15,47 +13,451 @@ import {
   FirefighterIcon,
   SubmarineIcon,
   TankIcon,
-  UNIT_COLORS,
 } from './UnitIcons';
-import { Button, UnitChip } from './ui';
+import { Button, Stamp, UnitChip } from './ui';
 
 interface OnboardingModalProps {
   open: boolean;
   onClose: () => void;
 }
 
-const STEPS = [
-  {
-    title: '1. Hide your 8 units on the grid',
-    body: 'Before battle starts, place 2 Submarines, 2 Tanks, 2 Firefighters, and 2 Armies anywhere on your 12×10 grid (A–J, 1–12). Units can touch each other—even diagonally—and your opponent never sees your board.',
-  },
-  {
-    title: '2. Call coordinates & read 8-way clues',
-    body: 'On your turn, pick any uncalled cell on Enemy Waters and click Call. A faded × means nothing is on or touching that cell. A unit icon with a red dot means at least one enemy unit of that type is in the 8 surrounding cells (including diagonals).',
-  },
-  {
-    title: '3. Destroy units & earn an Extra Turn',
-    body: 'If you call the exact cell of a living enemy unit, it is destroyed (circled in red) and you immediately get an Extra Turn to fire again! First commander to destroy all 8 enemy units wins.',
-  },
-  {
-    title: '4. Tactical Abilities: Relocate & Scan',
-    body: 'Submarine Relocate (once/game, requires a living Submarine) moves a Submarine 1 cell to an empty, uncalled neighbour and erases old Submarine injury clues. Tank Scan (once/game, requires a living Tank) scans an entire Row or Column for living units.',
-  },
-  {
-    title: '5. Hidden Traps: Mine & Decoy',
-    body: 'Mine (once/game) hides on an empty uncalled cell on Your Fleet—if the opponent calls it, their next normal turn is skipped. Decoy (once/game) pretends to be a unit type and emits false injury clues until hit.',
-  },
-  {
-    title: '6. Free Notes & Quick-Mark Tools',
-    body: 'Click any cell on Enemy Waters to mark × (clear), ? (maybe), or unit notes anytime—even during the opponent’s turn. Shift+click or drag to select multiple cells, or right-click / press N for neighbor shortcuts.',
-  },
-] as const;
+interface TutorialStep {
+  title: string;
+  illustration: ReactNode;
+  content: ReactNode;
+}
 
-const MOCK_CELLS = [
-  'A1', 'A2', 'A3', 'A4',
-  'B1', 'B2', 'B3', 'B4',
-  'C1', 'C2', 'C3', 'C4',
-] as const;
+const STEPS: TutorialStep[] = [
+  {
+    title: 'Hide your 8 units',
+    illustration: (
+      <div className="rounded-xl border border-[#25475A] p-2.5 bg-[#0A1520]">
+        <div className="grid grid-cols-8 gap-1">
+          {Array.from({ length: 48 }, (_, i) => {
+            const r = Math.floor(i / 8);
+            const c = i % 8;
+            const key = `${r},${c}`;
+            const map: Record<string, ReactNode> = {
+              '1,2': <SubmarineIcon className="w-4 h-4" />,
+              '4,5': <SubmarineIcon className="w-4 h-4" />,
+              '2,5': <TankIcon className="w-4 h-4" />,
+              '5,1': <TankIcon className="w-4 h-4" />,
+              '3,0': <FirefighterIcon className="w-4 h-4" />,
+              '0,4': <FirefighterIcon className="w-4 h-4" />,
+              '5,6': <ArmyIcon className="w-4 h-4" />,
+              '2,2': <ArmyIcon className="w-4 h-4" />,
+            };
+            return (
+              <div
+                key={i}
+                className="aspect-square rounded-[3px] border border-[#25475A] bg-[#112230] flex items-center justify-center"
+              >
+                {map[key] ?? null}
+              </div>
+            );
+          })}
+        </div>
+        <div className="mt-2 text-center font-ui text-xs font-bold text-[#4CC9F0]">
+          Your hidden fleet (8 units)
+        </div>
+      </div>
+    ),
+    content: (
+      <p className="font-ui text-sm sm:text-base text-[#E8F1F5]/90 leading-relaxed">
+        Place <strong>2 Submarines, 2 Tanks, 2 Firefighters and 2 Armies</strong> anywhere on the
+        grid. One unit per cell, and they may touch. Your opponent cannot see them.
+      </p>
+    ),
+  },
+  {
+    title: 'Take turns calling a cell',
+    illustration: (
+      <div className="rounded-xl border border-[#25475A] p-2.5 bg-[#0A1520] space-y-2.5">
+        <div className="grid grid-cols-8 gap-1">
+          {Array.from({ length: 48 }, (_, i) => {
+            const r = Math.floor(i / 8);
+            const c = i % 8;
+            const selected = r === 2 && c === 3;
+            return (
+              <div
+                key={i}
+                className={`aspect-square rounded-[3px] border ${
+                  selected
+                    ? 'border-2 border-dashed border-[#3DF2A6] bg-[#3DF2A6]/15 shadow-[0_0_8px_rgba(61,242,166,0.45)]'
+                    : 'border-[#25475A] bg-[#112230]'
+                }`}
+              />
+            );
+          })}
+        </div>
+        <div className="rounded-lg bg-[#3DF2A6] text-[#0A1520] font-ui font-bold text-xs text-center py-1.5 tracking-wider">
+          CALL C4!
+        </div>
+      </div>
+    ),
+    content: (
+      <p className="font-ui text-sm sm:text-base text-[#E8F1F5]/90 leading-relaxed">
+        On your turn, <strong>tap a cell, then press &ldquo;Call it!&rdquo;</strong>. You get one
+        call per turn.
+      </p>
+    ),
+  },
+  {
+    title: 'Hit a unit: destroyed, go again',
+    illustration: (
+      <div className="rounded-xl border border-[#25475A] p-4 bg-[#0A1520] flex flex-col items-center justify-center gap-3 min-h-[160px]">
+        <Stamp text="TANK DESTROYED!" tone="red" size="sm" tilt="left" />
+        <div className="px-3 py-1.5 rounded-lg border border-[#F5C84C]/60 bg-[#F5C84C]/12 text-center">
+          <div className="font-display text-lg text-[#F5C84C] leading-none">
+            EXTRA TURN
+          </div>
+          <div className="font-ui text-[11px] text-[#E8F1F5]/85">
+            You destroyed a unit, go again!
+          </div>
+        </div>
+      </div>
+    ),
+    content: (
+      <div className="space-y-2.5">
+        <p className="font-ui text-sm sm:text-base text-[#E8F1F5]/90 leading-relaxed">
+          If your call lands on a unit, it is <strong>destroyed</strong> and you get an{' '}
+          <strong>extra turn</strong>.
+        </p>
+        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FFB547]/15 border border-[#FFB547]/50 text-xs font-ui font-bold text-[#FFB547]">
+          <Sparkles className="w-3.5 h-3.5" /> Extra turn granted immediately!
+        </div>
+      </div>
+    ),
+  },
+  {
+    title: 'No hit? Listen for “injured”',
+    illustration: (
+      <div className="rounded-xl border border-[#25475A] p-2.5 bg-[#0A1520] space-y-2">
+        <div className="grid grid-cols-7 gap-1">
+          {Array.from({ length: 35 }, (_, i) => {
+            const r = Math.floor(i / 7);
+            const c = i % 7;
+            const isHit = r === 2 && c === 3;
+            const isNeighbor = !isHit && Math.abs(r - 2) <= 1 && Math.abs(c - 3) <= 1;
+            return (
+              <div
+                key={i}
+                className={`aspect-square rounded-[3px] border flex items-center justify-center relative ${
+                  isHit
+                    ? 'border-[#FFB547] bg-[#FFB547]/20'
+                    : isNeighbor
+                      ? 'border-dashed border-[#FFB547]/80 bg-[#FFB547]/10'
+                      : 'border-[#25475A] bg-[#112230]'
+                }`}
+              >
+                {isHit && (
+                  <>
+                    <ArmyIcon className="w-3.5 h-3.5" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#FF4D5E] absolute top-0.5 right-0.5" />
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        <div className="text-center">
+          <Stamp text="ARMY INJURED" tone="amber" size="sm" tilt="none" />
+        </div>
+      </div>
+    ),
+    content: (
+      <div className="space-y-2">
+        <p className="font-ui text-sm sm:text-base text-[#E8F1F5]/90 leading-relaxed">
+          If units touch the cell you called, <strong>diagonals included</strong>, you hear each
+          type and how many (for example, <strong>2 Armies injured</strong>). Here an Army is hiding
+          in one of the 8 cells around your call.
+        </p>
+        <p className="font-ui text-xs sm:text-sm font-semibold text-[#FFB547]">
+          Destroyed units go silent and never count.
+        </p>
+      </div>
+    ),
+  },
+  {
+    title: 'Destroy all 8 to win',
+    illustration: (
+      <div className="rounded-xl border border-[#25475A] p-4 bg-[#0A1520] flex flex-wrap gap-2 items-center justify-center min-h-[160px]">
+        {(
+          [
+            'submarine',
+            'submarine',
+            'tank',
+            'tank',
+            'firefighter',
+            'firefighter',
+            'army',
+            'army',
+          ] as const
+        ).map((t, idx) => (
+          <UnitChip key={idx} type={t} destroyed size="md" />
+        ))}
+      </div>
+    ),
+    content: (
+      <p className="font-ui text-sm sm:text-base text-[#E8F1F5]/90 leading-relaxed">
+        The first player to destroy <strong>all 8</strong> enemy units wins. Destroyed units go
+        silent and give no more clues.
+      </p>
+    ),
+  },
+  {
+    title: 'Meet your units',
+    illustration: (
+      <div className="rounded-xl border border-[#25475A] p-3 bg-[#0A1520] grid grid-cols-2 gap-2">
+        {[
+          { type: 'submarine' as const, label: 'Submarine ×2', note: 'No special ability' },
+          { type: 'tank' as const, label: 'Tank ×2', note: 'Lets you use Tank Scan' },
+          { type: 'firefighter' as const, label: 'Firefighter ×2', note: 'No special ability' },
+          { type: 'army' as const, label: 'Army ×2', note: 'No special ability' },
+        ].map((u) => (
+          <div
+            key={u.type}
+            className="rounded-lg border border-[#25475A] bg-[#112230] p-2 flex items-center gap-2"
+          >
+            <UnitChip type={u.type} size="sm" />
+            <div className="min-w-0">
+              <div className="font-ui text-xs font-bold text-[#E8F1F5] truncate">{u.label}</div>
+              <div className="font-ui text-[10px] text-[#7F9BAA] leading-tight">{u.note}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+    ),
+    content: (
+      <p className="font-ui text-sm sm:text-base text-[#E8F1F5]/90 leading-relaxed">
+        Each unit fills <strong>one cell</strong>. The type only matters for clues and for Tank
+        Scan.
+      </p>
+    ),
+  },
+  {
+    title: 'Reading the marks',
+    illustration: (
+      <div className="rounded-xl border border-[#25475A] p-3 bg-[#0A1520] space-y-2">
+        <div className="flex items-center gap-2.5">
+          <span className="w-8 h-8 rounded border border-[#25475A] bg-[#112230] flex items-center justify-center text-[#7F9BAA] font-bold">
+            ×
+          </span>
+          <span className="font-ui text-xs text-[#E8F1F5]">
+            <strong>Nothing nearby</strong> — No unit touches that cell.
+          </span>
+        </div>
+        <div className="flex items-center gap-2.5">
+          <span className="w-8 h-8 rounded border border-[#25475A] bg-[#112230] flex items-center justify-center relative">
+            <ArmyIcon className="w-4 h-4" />
+            <span className="w-1.5 h-1.5 rounded-full bg-[#FF4D5E] absolute top-1 right-1" />
+          </span>
+          <span className="font-ui text-xs text-[#E8F1F5]">
+            <strong>Injured</strong> — That unit type touches the cell.
+          </span>
+        </div>
+        <div className="flex items-center gap-2.5">
+          <span className="w-8 h-8 rounded-full border-2 border-[#FF4D5E] bg-[#FF4D5E]/15 flex items-center justify-center">
+            <TankIcon className="w-4 h-4" />
+          </span>
+          <span className="font-ui text-xs text-[#E8F1F5]">
+            <strong>Destroyed</strong> — You hit and destroyed that unit.
+          </span>
+        </div>
+        <div className="flex items-center gap-2.5">
+          <span className="w-8 h-8 rounded border border-dashed border-[#7F9BAA]/70 bg-[#112230] flex items-center justify-center text-[#7F9BAA] font-coord-mono text-xs opacity-70">
+            ?
+          </span>
+          <span className="font-ui text-xs text-[#E8F1F5]">
+            <strong>Your note</strong> — Grey and dashed. Only a reminder.
+          </span>
+        </div>
+      </div>
+    ),
+    content: (
+      <p className="font-ui text-sm sm:text-base text-[#E8F1F5]/90 leading-relaxed">
+        Every cell on Enemy Waters shows its exact status at a glance: cleared cells, injured
+        signals, destroyed units, and your own dashed notes.
+      </p>
+    ),
+  },
+  {
+    title: 'Keep notes as you go',
+    illustration: (
+      <div className="rounded-xl border border-[#25475A] p-3 bg-[#0A1520] space-y-2.5">
+        <div className="flex items-center gap-1.5 justify-center">
+          <span className="px-2 py-1 rounded bg-[#17303F] border border-[#3DF2A6] text-[#3DF2A6] font-coord-mono text-[11px]">
+            Multi
+          </span>
+          <span className="px-2 py-1 rounded bg-[#17303F] border border-[#25475A] text-[#E8F1F5] text-xs font-bold">
+            ×
+          </span>
+          <span className="px-2 py-1 rounded bg-[#17303F] border border-[#25475A] text-[#E8F1F5] text-xs font-bold">
+            ?
+          </span>
+          <span className="px-2 py-1 rounded bg-[#17303F] border border-[#25475A]">
+            <ArmyIcon className="w-3.5 h-3.5" />
+          </span>
+        </div>
+        <div className="text-center font-ui text-xs text-[#7F9BAA]">
+          Quick-Mark bar &amp; Pencil Notes
+        </div>
+      </div>
+    ),
+    content: (
+      <ul className="space-y-1.5 font-ui text-xs sm:text-sm text-[#E8F1F5]/90 list-disc list-inside">
+        <li>
+          <strong>Right-click, long-press or press N</strong> on a cell to add a note: Empty,
+          Maybe something, or Maybe a unit type.
+        </li>
+        <li>
+          <strong>Drag across cells</strong> (or Shift+click / Multi) to mark many cells at once.
+        </li>
+        <li>
+          After an &ldquo;injured&rdquo; result, tap <strong>&ldquo;Mark neighbours&rdquo;</strong>{' '}
+          to note all 8 cells around it in one tap.
+        </li>
+        <li>
+          Made a mistake? <strong>Ctrl/Cmd+Z</strong> undoes it.
+        </li>
+      </ul>
+    ),
+  },
+  {
+    title: 'Special actions',
+    illustration: (
+      <div className="rounded-xl border border-[#25475A] p-3 bg-[#0A1520] space-y-2">
+        <div className="rounded-lg border border-[#25475A] bg-[#112230] px-3 py-2 flex items-center gap-2.5">
+          <TankIcon className="w-5 h-5" />
+          <div>
+            <div className="font-ui text-xs font-bold text-[#E8F1F5]">Tank Scan</div>
+            <div className="font-ui text-[10px] text-[#7F9BAA]">Scan a row or column</div>
+          </div>
+        </div>
+        <div className="rounded-lg border border-[#25475A] bg-[#112230] px-3 py-2 flex items-center gap-2.5">
+          <Bomb className="w-4 h-4 text-[#FF4D5E]" />
+          <div>
+            <div className="font-ui text-xs font-bold text-[#E8F1F5]">Mine</div>
+            <div className="font-ui text-[10px] text-[#7F9BAA]">Set a trap</div>
+          </div>
+        </div>
+        <div className="rounded-lg border border-[#25475A] bg-[#112230] px-3 py-2 flex items-center gap-2.5">
+          <DecoyMaskIcon className="w-4 h-4 text-[#4CC9F0]" />
+          <div>
+            <div className="font-ui text-xs font-bold text-[#E8F1F5]">Decoy</div>
+            <div className="font-ui text-[10px] text-[#7F9BAA]">A fake unit</div>
+          </div>
+        </div>
+      </div>
+    ),
+    content: (
+      <p className="font-ui text-sm sm:text-base text-[#E8F1F5]/90 leading-relaxed">
+        Each use takes your <strong>whole turn</strong>. <strong>Classic rooms</strong> give each
+        player <strong>1 scan, 1 mine and 1 decoy</strong>. In <strong>Advanced rooms</strong> the
+        host chooses how many each player gets: up to{' '}
+        <strong>3 scans, 5 mines and 3 decoys</strong>.
+      </p>
+    ),
+  },
+  {
+    title: 'Mine',
+    illustration: (
+      <div className="rounded-xl border border-[#25475A] p-4 bg-[#0A1520] flex flex-col items-center justify-center gap-3 min-h-[160px]">
+        <Stamp text="MINE!" tone="red" size="md" tilt="left" />
+        <div className="font-ui text-xs text-[#7F9BAA] text-center">
+          Caller skips their next turn — owner plays twice in a row
+        </div>
+      </div>
+    ),
+    content: (
+      <ul className="space-y-1.5 font-ui text-xs sm:text-sm text-[#E8F1F5]/90 list-disc list-inside">
+        <li>
+          Placing a mine uses your <strong>whole turn</strong>. Pick an empty cell the enemy has not
+          called. One mine per turn.
+        </li>
+        <li>
+          Mines give <strong>no clues</strong>. The enemy is only told &ldquo;Trap placed&rdquo;.
+        </li>
+        <li>
+          If the enemy calls it, they hear <strong>&ldquo;Mine!&rdquo;</strong>, their call ends,
+          and they <strong>skip their next turn</strong>. You play twice in a row.
+        </li>
+        <li>
+          If nobody finds it, that turn was wasted, so place it where they are likely to look.
+        </li>
+      </ul>
+    ),
+  },
+  {
+    title: 'Tank Scan and Decoy',
+    illustration: (
+      <div className="rounded-xl border border-[#25475A] p-3 bg-[#0A1520] space-y-2.5">
+        <div className="rounded-lg border border-[#B8E04A]/40 bg-[#B8E04A]/10 p-2.5">
+          <div className="flex items-center gap-2 font-ui text-xs font-bold text-[#B8E04A]">
+            <TankIcon className="w-4 h-4" /> Tank Scan
+          </div>
+          <div className="font-ui text-[11px] text-[#E8F1F5]/85 mt-1">
+            &ldquo;Something here&rdquo; or &ldquo;Nothing here&rdquo;
+          </div>
+        </div>
+        <div className="rounded-lg border border-[#4CC9F0]/40 bg-[#4CC9F0]/10 p-2.5">
+          <div className="flex items-center gap-2 font-ui text-xs font-bold text-[#4CC9F0]">
+            <DecoyMaskIcon className="w-4 h-4" /> Decoy
+          </div>
+          <div className="font-ui text-[11px] text-[#E8F1F5]/85 mt-1">
+            Emits false injured clues until hit
+          </div>
+        </div>
+      </div>
+    ),
+    content: (
+      <div className="space-y-2 font-ui text-xs sm:text-sm text-[#E8F1F5]/90 leading-relaxed">
+        <p>
+          <strong>Tank Scan:</strong> Needs a living Tank. Pick a row letter or a column number. You
+          are told only <strong>&ldquo;Something here&rdquo;</strong> or{' '}
+          <strong>&ldquo;Nothing here&rdquo;</strong>. Takes your whole turn.
+        </p>
+        <p>
+          <strong>Decoy:</strong> Place a fake unit that gives{' '}
+          <strong>false &ldquo;injured&rdquo; clues</strong>. It vanishes when the enemy calls its
+          cell and does not count toward winning. Takes your whole turn.
+        </p>
+      </div>
+    ),
+  },
+  {
+    title: 'Quick tips',
+    illustration: (
+      <div className="rounded-xl border border-[#25475A] p-4 bg-[#0A1520] flex flex-col items-center justify-center gap-2.5 min-h-[160px]">
+        <div className="px-3 py-1 rounded-lg border border-[#3DF2A6] bg-[#3DF2A6]/15 font-display text-lg text-[#3DF2A6]">
+          YOUR TURN
+        </div>
+        <div className="font-display text-2xl text-[#3DF2A6] tracking-wider">
+          GOOD LUCK, COMMANDER!
+        </div>
+      </div>
+    ),
+    content: (
+      <ul className="space-y-1.5 font-ui text-xs sm:text-sm text-[#E8F1F5]/90 list-disc list-inside">
+        <li>
+          A <strong>green glowing banner</strong> means it is your turn. Grey means wait.
+        </li>
+        <li>
+          The <strong>call log</strong> keeps every call. Collapse it to give the grids more room.
+        </li>
+        <li>
+          On a phone, <strong>pinch to zoom</strong> the grid for precise taps.
+        </li>
+        <li>
+          After a game, press <strong>Rematch</strong>. Your opponent gets a request.
+        </li>
+        <li>
+          Logging in is optional—you can always play as a guest.
+        </li>
+      </ul>
+    ),
+  },
+];
 
 export function OnboardingModal({ open, onClose }: OnboardingModalProps) {
   const [step, setStep] = useState(0);
@@ -107,8 +509,8 @@ export function OnboardingModal({ open, onClose }: OnboardingModalProps) {
           </button>
         </div>
 
-        {/* Step progress bars */}
-        <div className="flex items-center gap-1.5">
+        {/* 12 Step progress segments */}
+        <div className="flex items-center gap-1">
           {STEPS.map((s, idx) => (
             <button
               key={s.title}
@@ -124,153 +526,15 @@ export function OnboardingModal({ open, onClose }: OnboardingModalProps) {
           ))}
         </div>
 
-        {/* Interactive Mock Grid + Step Text */}
-        <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] gap-4 sm:gap-5 items-center">
-          {/* Tiny 4x3 mock grid */}
-          <div
-            className="rounded-xl border border-[#25475A] p-2.5 bg-[#0A1520]"
-            aria-label="Tutorial example grid"
-          >
-            <div className="grid grid-cols-4 gap-1.5">
-              {MOCK_CELLS.map((cell) => {
-                const isNeighborOfB2 =
-                  step === 1 &&
-                  ['A1', 'A2', 'A3', 'B1', 'B3', 'C1', 'C2', 'C3'].includes(cell);
-                return (
-                  <div
-                    key={cell}
-                    className={`aspect-square rounded-[5px] border flex items-center justify-center relative text-[10px] font-coord-mono transition-colors ${
-                      isNeighborOfB2
-                        ? 'border-dashed border-[#FFB547] bg-[#FFB547]/12'
-                        : step === 1 && cell === 'B2'
-                          ? 'border-[#FFB547] bg-[#FFB547]/20'
-                          : 'border-[#25475A] bg-[#112230]'
-                    }`}
-                  >
-                    {step === 0 && cell === 'A1' && <SubmarineIcon className="w-5 h-5" />}
-                    {step === 0 && cell === 'A2' && <TankIcon className="w-5 h-5" />}
-                    {step === 0 && cell === 'B4' && <FirefighterIcon className="w-5 h-5" />}
-                    {step === 0 && cell === 'C3' && <ArmyIcon className="w-5 h-5" />}
+        {/* Illustration on left, Text on right */}
+        <div className="grid grid-cols-1 sm:grid-cols-[230px_1fr] gap-4 sm:gap-5 items-center min-h-[210px]">
+          <div aria-label="Tutorial illustration">{current.illustration}</div>
 
-                    {step === 1 && cell === 'B2' && (
-                      <div className="relative flex items-center justify-center w-full h-full">
-                        <ArmyIcon className="w-5 h-5" />
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#FF4D5E] absolute top-1 right-1" />
-                      </div>
-                    )}
-                    {step === 1 && cell === 'C3' && (
-                      <ArmyIcon className="w-4 h-4 opacity-45" />
-                    )}
-
-                    {step === 2 && cell === 'B2' && (
-                      <div className="w-7 h-7 rounded-full border-2 border-[#FF4D5E] bg-[#FF4D5E]/15 flex items-center justify-center">
-                        <TankIcon className="w-4 h-4" />
-                      </div>
-                    )}
-
-                    {step === 3 && cell === 'B2' && (
-                      <SubmarineIcon className="w-5 h-5" />
-                    )}
-                    {step === 3 && cell === 'B3' && (
-                      <div className="w-full h-full rounded-[4px] border border-dashed border-[#3DF2A6] bg-[#3DF2A6]/15 flex items-center justify-center text-[#3DF2A6] font-bold">
-                        →
-                      </div>
-                    )}
-
-                    {step === 4 && cell === 'B2' && (
-                      <Bomb className="w-4 h-4 text-[#FF4D5E]" />
-                    )}
-                    {step === 4 && cell === 'C4' && (
-                      <DecoyMaskIcon className="w-4 h-4 text-[#4CC9F0]" />
-                    )}
-
-                    {step === 5 && (cell === 'A1' || cell === 'B1') && (
-                      <X className="w-4 h-4 text-[#7F9BAA] opacity-65" />
-                    )}
-                    {step === 5 && cell === 'B2' && (
-                      <span className="text-xs font-bold text-[#7F9BAA]">?</span>
-                    )}
-                    {step === 5 && cell === 'C3' && (
-                      <Crosshair className="w-4 h-4 text-[#3DF2A6]" />
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="mt-2 text-center font-ui text-xs font-bold text-[#4CC9F0]">
-              {step === 0 && 'Your hidden fleet (8 units)'}
-              {step === 1 && 'Army injured at B2 → check 8 neighbours'}
-              {step === 2 && 'Tank destroyed → Extra Turn!'}
-              {step === 3 && 'Submarine relocates 1 cell safely'}
-              {step === 4 && 'Hide a Mine or Decoy on Your Fleet'}
-              {step === 5 && 'Mark ×, ?, or units freely'}
-            </div>
-          </div>
-
-          {/* Step description */}
           <div className="space-y-3">
             <h3 className="font-display text-2xl sm:text-3xl tracking-[0.04em] text-[#3DF2A6] leading-tight">
               {current.title}
             </h3>
-            <p className="font-ui text-sm sm:text-base text-[#E8F1F5]/90 leading-relaxed">
-              {current.body}
-            </p>
-
-            {step === 0 && (
-              <div className="flex flex-wrap gap-2 pt-1">
-                {(
-                  [
-                    ['submarine', 'Submarine ×2'],
-                    ['tank', 'Tank ×2'],
-                    ['firefighter', 'Firefighter ×2'],
-                    ['army', 'Army ×2'],
-                  ] as const
-                ).map(([type, lbl]) => (
-                  <span
-                    key={type}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#25475A] bg-[#17303F] text-xs font-ui font-bold text-[#E8F1F5]"
-                  >
-                    <UnitChip type={type} size="xs" />
-                    {lbl}
-                  </span>
-                ))}
-              </div>
-            )}
-
-            {step === 2 && (
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FFB547]/15 border border-[#FFB547]/50 text-xs font-ui font-bold text-[#FFB547]">
-                <Sparkles className="w-3.5 h-3.5" /> Extra Turn granted immediately on every destroy!
-              </div>
-            )}
-
-            {step === 3 && (
-              <div className="flex flex-wrap gap-2 text-xs font-ui">
-                <span className="px-2.5 py-1 rounded-lg bg-[#4CC9F0]/12 border border-[#4CC9F0]/40 text-[#4CC9F0] font-bold">
-                  Submarine: 1-cell Relocate
-                </span>
-                <span className="px-2.5 py-1 rounded-lg bg-[#B8E04A]/12 border border-[#B8E04A]/40 text-[#B8E04A] font-bold">
-                  Tank: Row/Col Scan
-                </span>
-              </div>
-            )}
-
-            {step === 4 && (
-              <div className="flex flex-wrap gap-2 text-xs font-ui">
-                <span className="px-2.5 py-1 rounded-lg bg-[#FF4D5E]/12 border border-[#FF4D5E]/40 text-[#FF4D5E] font-bold">
-                  Mine: Skip opponent turn
-                </span>
-                <span className="px-2.5 py-1 rounded-lg bg-[#4CC9F0]/12 border border-[#4CC9F0]/40 text-[#4CC9F0] font-bold">
-                  Decoy: False injury clue
-                </span>
-              </div>
-            )}
-
-            {step === 5 && (
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#3DF2A6]/15 border border-[#3DF2A6]/50 text-xs font-ui font-bold text-[#3DF2A6]">
-                <Trophy className="w-3.5 h-3.5" /> Full board reveal &amp; replay after match!
-              </div>
-            )}
+            {current.content}
           </div>
         </div>
 
@@ -290,7 +554,7 @@ export function OnboardingModal({ open, onClose }: OnboardingModalProps) {
             <ChevronLeft className="w-4 h-4" /> Back
           </Button>
 
-          <span className="font-coord-mono text-xs text-[#7F9BAA]">
+          <span data-testid="tutorial-step-counter" className="font-coord-mono text-xs text-[#7F9BAA]">
             Step {step + 1} of {STEPS.length}
           </span>
 
@@ -298,12 +562,18 @@ export function OnboardingModal({ open, onClose }: OnboardingModalProps) {
             <Button
               variant="primary"
               size="sm"
+              data-testid="tutorial-next-btn"
               onClick={() => setStep((s) => Math.min(STEPS.length - 1, s + 1))}
             >
               Next <ChevronRight className="w-4 h-4" />
             </Button>
           ) : (
-            <Button variant="primary" size="sm" onClick={onClose}>
+            <Button
+              variant="primary"
+              size="sm"
+              data-testid="tutorial-finish-btn"
+              onClick={onClose}
+            >
               Start Playing!
             </Button>
           )}

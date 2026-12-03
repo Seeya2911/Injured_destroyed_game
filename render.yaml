@@ -3,13 +3,15 @@ services:
     name: injured-and-destroyed
     runtime: node
     plan: free
-    buildCommand: npm install && npm run build
+    buildCommand: npm install --include=dev && npm run build
     startCommand: npm start
     healthCheckPath: /health
     envVars:
       - key: NODE_ENV
         value: production
+      - key: NODE_OPTIONS
+        value: --max-old-space-size=460
       - key: CORS_ORIGIN
-        value: https://YOUR-SITE.onrender.com
+        value: https://injured-and-destroyed.onrender.com
       - key: SITE_URL
-        value: https://YOUR-SITE.onrender.com
+        value: https://injured-and-destroyed.onrender.com

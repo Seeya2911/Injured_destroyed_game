@@ -1,11 +1,13 @@
 import crypto from 'node:crypto';
 import {
+  CLASSIC_ROOM_SETTINGS,
+  chooseBotPlacements,
   createInitialGameState,
   joinSecondPlayer,
   oppositePlayer,
   placeUnits,
-  randomizePlacements,
   setPlayerReady,
+  validateRoomSettings,
   type BotDifficulty,
   type GameState,
   type PlayerIndex,
@@ -32,12 +34,77 @@ export interface SocketBinding {
   playerIndex: PlayerIndex;
 }
 
+export interface QueueEntry {
+  socketId: string;
+  joinedAt: number;
+}
+
 export class RoomManager {
   private rooms = new Map<string, RoomRecord>();
   private socketToBinding = new Map<string, SocketBinding>();
+  private queue: QueueEntry[] = [];
 
   get size(): number {
     return this.rooms.size;
+  }
+
+  get queueSize(): number {
+    return this.queue.length;
+  }
+
+  joinQueue(
+    socketId: string,
+    now = Date.now()
+  ):
+    | { status: 'queued' }
+    | {
+        status: 'matched';
+        room: RoomRecord;
+        p0SocketId: string;
+        p1SocketId: string;
+        tokens: [string, string];
+      } {
+    this.cleanupExpiredQueue(10 * 60_000, now);
+
+    // Prevent duplicate entry or self-matching
+    if (this.queue.some((q) => q.socketId === socketId)) {
+      return { status: 'queued' };
+    }
+
+    // Find first waiting opponent (FIFO) that is not the same socket
+    const oppIdx = this.queue.findIndex((q) => q.socketId !== socketId);
+    if (oppIdx !== -1) {
+      const [opp] = this.queue.splice(oppIdx, 1);
+      const created = this.createRoom(opp.socketId, CLASSIC_ROOM_SETTINGS);
+      const joined = this.joinRoom(created.room.code, socketId);
+      if (joined.ok) {
+        return {
+          status: 'matched',
+          room: joined.room,
+          p0SocketId: opp.socketId,
+          p1SocketId: socketId,
+          tokens: [created.playerToken, joined.playerToken],
+        };
+      }
+      // Fallback if join somehow failed: re-queue current player
+      this.queue.push({ socketId, joinedAt: now });
+      return { status: 'queued' };
+    }
+
+    this.queue.push({ socketId, joinedAt: now });
+    return { status: 'queued' };
+  }
+
+  cancelQueue(socketId: string): boolean {
+    const before = this.queue.length;
+    this.queue = this.queue.filter((q) => q.socketId !== socketId);
+    return this.queue.length !== before;
+  }
+
+  cleanupExpiredQueue(maxAgeMs = 10 * 60_000, now = Date.now()): number {
+    const before = this.queue.length;
+    this.queue = this.queue.filter((q) => now - q.joinedAt <= maxAgeMs);
+    return before - this.queue.length;
   }
 
   getRoom(roomCode: string): RoomRecord | undefined {
@@ -62,19 +129,31 @@ export class RoomManager {
   ): { room: RoomRecord; playerToken: string; playerIndex: PlayerIndex } {
     this.detachSocket(socketId);
 
+    const vsBot = Boolean(options?.vsBot);
+    const validated = validateRoomSettings(
+      settings ?? (vsBot ? CLASSIC_ROOM_SETTINGS : undefined)
+    );
+    if (!validated.ok) {
+      throw new Error(validated.error);
+    }
+
     const code = this.generateUniqueCode();
     const playerToken = generateToken();
     const startingPlayer: PlayerIndex = Math.random() < 0.5 ? 0 : 1;
-    const vsBot = Boolean(options?.vsBot);
-    const botDifficulty: BotDifficulty = options?.botDifficulty === 'casual' ? 'casual' : 'tactical';
-    let state = createInitialGameState(code, settings, startingPlayer, {
+    const botDifficulty: BotDifficulty =
+      options?.botDifficulty === 'easy'
+        ? 'easy'
+        : options?.botDifficulty === 'hard'
+          ? 'hard'
+          : 'medium';
+    let state = createInitialGameState(code, validated.settings, startingPlayer, {
       isBotMatch: vsBot,
       botDifficulty,
     });
 
     if (vsBot) {
       state = joinSecondPlayer(state);
-      state = this.prepareBotSetup(state, 1);
+      state = this.prepareBotSetup(state, 1, botDifficulty);
     }
 
     const room: RoomRecord = {
@@ -95,9 +174,13 @@ export class RoomManager {
     return { room, playerToken, playerIndex: 0 };
   }
 
-  prepareBotSetup(state: GameState, botSlot: PlayerIndex): GameState {
+  prepareBotSetup(
+    state: GameState,
+    botSlot: PlayerIndex,
+    difficulty: BotDifficulty = state.botDifficulty ?? 'medium'
+  ): GameState {
     let next = state;
-    const placed = placeUnits(next, botSlot, randomizePlacements());
+    const placed = placeUnits(next, botSlot, chooseBotPlacements(difficulty));
     if (placed.ok) next = placed.state;
     const readied = setPlayerReady(next, botSlot, true, Date.now());
     if (readied.ok) next = readied.state;
@@ -237,6 +320,7 @@ export class RoomManager {
     }
     this.rooms.clear();
     this.socketToBinding.clear();
+    this.queue = [];
   }
 
   private detachSocket(socketId: string): void {

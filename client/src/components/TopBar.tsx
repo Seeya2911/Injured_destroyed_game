@@ -76,8 +76,10 @@ export function TopBar({
               <TurnBanner
                 isMyTurn={isMyTurn}
                 isExtraTurn={isExtraTurn}
+                mineBonusTurn={view.mineBonusTurn}
                 mineSkipped={mineSkippedNoticeActive}
                 isBotMatch={view.isBotMatch}
+                botDifficulty={view.botDifficulty}
                 secondsLeft={timerEnabled ? secondsLeft : null}
                 className="w-full md:w-auto justify-center"
               />

@@ -65,11 +65,20 @@ Open `http://localhost:5173` in two browser windows (or a normal + incognito win
    - Environment variable:
      - `VITE_SERVER_URL`: your deployed backend URL (e.g. `https://injured-destroyed-api.onrender.com`)
 
-### Option B: Single-Host Deployment (Render / Railway / Fly.io)
+### Option B: Single-Host Deployment (Render Free Web Service)
 
-1. Build everything: `npm install && npm run build`
-2. Set `NODE_ENV=production` and start with `npm start`.
-3. The Express server automatically serves `client/dist` and handles `/socket.io` WebSocket traffic on the same origin.
+The included `render.yaml` configures a single free Node web service named `injured-and-destroyed`:
+
+- **Build Command:** `npm install --include=dev && npm run build`
+- **Start Command:** `npm start`
+- **Health Check Path:** `/health`
+- **Environment Variables:**
+  - `NODE_ENV=production`
+  - `NODE_OPTIONS=--max-old-space-size=460`
+  - `CORS_ORIGIN=https://injured-and-destroyed.onrender.com`
+  - `SITE_URL=https://injured-and-destroyed.onrender.com`
+
+The Express server serves `client/dist` as static files with an `index.html` fallback and handles `/socket.io` WebSocket traffic on the same origin.
 
 ## Architecture Note (Bot Readiness)
 

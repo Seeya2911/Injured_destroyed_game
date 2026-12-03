@@ -23,9 +23,10 @@ export interface GridProps {
   units?: BoardUnit[];
   mine?: MineTrap | null;
   decoy?: DecoyTrap | null;
+  mines?: MineTrap[];
+  decoys?: DecoyTrap[];
   calls?: Record<string, CalledCellRecord>;
   roughNotes?: ClientNotesMap;
-  latestOppRelocateTurn?: number;
   selectedCells?: CellId[];
   highlightedCells?: Set<CellId>;
   dimInvalidCells?: boolean;
@@ -53,9 +54,10 @@ export function Grid({
   units = [],
   mine = null,
   decoy = null,
+  mines = [],
+  decoys = [],
   calls = {},
   roughNotes = {},
-  latestOppRelocateTurn = 0,
   selectedCells = [],
   highlightedCells,
   dimInvalidCells = false,
@@ -125,6 +127,12 @@ export function Grid({
   const selectedSet = new Set(selectedCells);
   const unitByCell = new Map<CellId, BoardUnit>();
   for (const u of units) unitByCell.set(u.cell, u);
+  const mineByCell = new Map<CellId, MineTrap>();
+  if (mine) mineByCell.set(mine.cell, mine);
+  for (const m of mines) mineByCell.set(m.cell, m);
+  const decoyByCell = new Map<CellId, DecoyTrap>();
+  if (decoy) decoyByCell.set(decoy.cell, decoy);
+  for (const d of decoys) decoyByCell.set(d.cell, d);
 
   const titleClass =
     titleColor === 'cyan'
@@ -294,9 +302,8 @@ export function Grid({
                       call={call}
                       note={note}
                       unit={unit}
-                      mine={mine && mine.cell === cellId ? mine : null}
-                      decoy={decoy && decoy.cell === cellId ? decoy : null}
-                      latestOppRelocateTurn={latestOppRelocateTurn}
+                      mine={mineByCell.get(cellId) ?? null}
+                      decoy={decoyByCell.get(cellId) ?? null}
                       selected={isSelected}
                       lastCalled={lastCalledCell === cellId}
                       highlighted={isHighlighted}

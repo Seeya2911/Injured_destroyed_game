@@ -8,13 +8,22 @@ import {
   Play,
   RotateCcw,
 } from 'lucide-react';
-import { UNIT_META, type ClientGameView, type ReplayFrame } from '@injured-destroyed/shared';
+import {
+  UNIT_META,
+  formatInjuredCountsPhrase,
+  type ClientGameView,
+  type ReplayFrame,
+} from '@injured-destroyed/shared';
 import { CallLogMargin } from './CallLogMargin';
 import { Button, Grid, Panel, Roster } from './ui';
 
 interface ReplayScreenProps {
   view: ClientGameView;
+  rematchDeclinedBy?: string | null;
   onRequestRematch: () => Promise<{ ok: boolean; error?: string }>;
+  onAcceptRematch?: () => Promise<{ ok: boolean; error?: string }>;
+  onDeclineRematch?: () => Promise<{ ok: boolean; error?: string }>;
+  onCancelRematch?: () => Promise<{ ok: boolean; error?: string }>;
   onLeaveRoom?: () => void;
 }
 
@@ -23,10 +32,7 @@ function describeFrame(frame: ReplayFrame | undefined, you: 0 | 1): string {
   const actorName = frame.actor === you ? 'You' : 'Opponent';
   switch (frame.kind) {
     case 'call': {
-      const inj =
-        frame.injuredTypes && frame.injuredTypes.length > 0
-          ? frame.injuredTypes.map((t) => UNIT_META[t].injuredStamp).join(', ')
-          : '';
+      const inj = formatInjuredCountsPhrase(frame.injuredCounts);
       if (frame.hit === 'unit' && frame.destroyedUnitType) {
         return `${actorName} called ${frame.cell} — ${UNIT_META[frame.destroyedUnitType].label} destroyed!${inj ? ` ${inj}` : ''}`;
       }
@@ -39,8 +45,6 @@ function describeFrame(frame: ReplayFrame | undefined, you: 0 | 1): string {
       }
       return `${actorName} called ${frame.cell} — ${inj || 'Nothing'}`;
     }
-    case 'submarine_relocate':
-      return `${actorName} relocated Submarine from ${frame.fromCell} to ${frame.toCell}`;
     case 'tank_scan':
       return `${actorName} scanned ${
         frame.scanAxis === 'row' ? `Row ${frame.scanTarget}` : `Column ${frame.scanTarget}`
@@ -62,7 +66,11 @@ function describeFrame(frame: ReplayFrame | undefined, you: 0 | 1): string {
 
 export function ReplayScreen({
   view,
+  rematchDeclinedBy = null,
   onRequestRematch,
+  onAcceptRematch,
+  onDeclineRematch,
+  onCancelRematch,
   onLeaveRoom,
 }: ReplayScreenProps) {
   const replay = view.replay;
@@ -106,7 +114,7 @@ export function ReplayScreen({
 
     for (const c of orderedMyCalls) {
       const isHit =
-        c.hit === 'unit' || Boolean(c.injuredTypes && c.injuredTypes.length > 0);
+        c.hit === 'unit' || Object.keys(c.injuredCounts ?? {}).length > 0;
       if (isHit) {
         hits += 1;
         streak += 1;
@@ -187,8 +195,16 @@ export function ReplayScreen({
                 : `Your last unit fell on turn ${view.turnNumber}.`}
             </p>
             <div className="font-coord-mono text-xs text-[#7F9BAA]">
-              {view.isBotMatch ? 'vs Tactical Bot' : `Room ${view.roomCode}`} · Turn{' '}
-              {view.turnNumber}
+              {view.isBotMatch
+                ? `vs Bot - ${
+                    view.botDifficulty === 'easy'
+                      ? 'Easy'
+                      : view.botDifficulty === 'hard'
+                        ? 'Hard'
+                        : 'Medium'
+                  }`
+                : `Room ${view.roomCode}`}{' '}
+              · Turn {view.turnNumber}
               {!youWon && ' · Good fight'}
             </div>
           </div>
@@ -239,16 +255,83 @@ export function ReplayScreen({
             layout="summary"
           />
 
+          {/* Rematch Handshake Banner */}
+          {!view.isBotMatch && (!view.opponentConnected || rematchDeclinedBy) && (
+            <Panel className="w-full max-w-2xl px-4 py-3 border-[#FF4D5E]/60 flex items-center justify-between gap-3">
+              <span className="font-ui text-sm font-bold text-[#FF4D5E]">
+                {!view.opponentConnected
+                  ? 'Opponent left the room.'
+                  : `${rematchDeclinedBy} declined the rematch.`}
+              </span>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => (onLeaveRoom ? onLeaveRoom() : window.location.reload())}
+              >
+                Back to menu
+              </Button>
+            </Panel>
+          )}
+
+          {!view.isBotMatch &&
+            view.opponentConnected &&
+            view.opponentWantsRematch &&
+            !view.yourWantsRematch && (
+              <Panel glow="amber" className="w-full max-w-2xl px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+                <span className="font-ui text-sm font-bold text-[#FFB547]">
+                  Opponent wants a rematch
+                </span>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    data-testid="rematch-accept-btn"
+                    onClick={() => void (onAcceptRematch ? onAcceptRematch() : onRequestRematch())}
+                  >
+                    Accept
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    data-testid="rematch-decline-btn"
+                    onClick={() => void onDeclineRematch?.()}
+                  >
+                    Decline
+                  </Button>
+                </div>
+              </Panel>
+            )}
+
+          {!view.isBotMatch &&
+            view.opponentConnected &&
+            view.yourWantsRematch &&
+            !view.opponentWantsRematch && (
+              <Panel className="w-full max-w-2xl px-4 py-2.5 border-[#3DF2A6]/50 flex items-center justify-between gap-3">
+                <span className="font-ui text-sm font-bold text-[#3DF2A6]">
+                  Waiting for Opponent...
+                </span>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  data-testid="rematch-cancel-btn"
+                  onClick={() => void onCancelRematch?.()}
+                >
+                  Cancel
+                </Button>
+              </Panel>
+            )}
+
           {/* Action Buttons */}
           <div className="w-full max-w-2xl flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5 pt-1">
             <Button
               variant={youWon ? 'gold' : 'red'}
               size="lg"
               data-testid="rematch-btn"
+              disabled={!view.isBotMatch && (!view.opponentConnected || view.yourWantsRematch)}
               onClick={() => void onRequestRematch()}
               className="sm:flex-1"
             >
-              {view.yourWantsRematch ? 'REMATCH REQUESTED...' : 'REMATCH'}
+              {view.yourWantsRematch ? 'WAITING FOR OPPONENT...' : 'REMATCH'}
             </Button>
 
             <div className="grid grid-cols-3 sm:flex gap-2.5">
@@ -401,8 +484,8 @@ export function ReplayScreen({
             titleColor="amber"
             mode="fair"
             units={oppBoard?.units ?? []}
-            mine={oppBoard?.mine ?? null}
-            decoy={oppBoard?.decoy ?? null}
+            mines={oppBoard?.mines ?? []}
+            decoys={oppBoard?.decoys ?? []}
             calls={oppBoard?.incomingCalls ?? {}}
             lastCalledCell={activeFrame?.actor === view.you ? activeFrame.cell ?? null : null}
             enablePinchZoom
@@ -416,8 +499,8 @@ export function ReplayScreen({
             titleColor="cyan"
             mode="fair"
             units={yourBoard?.units ?? []}
-            mine={yourBoard?.mine ?? null}
-            decoy={yourBoard?.decoy ?? null}
+            mines={yourBoard?.mines ?? []}
+            decoys={yourBoard?.decoys ?? []}
             calls={yourBoard?.incomingCalls ?? {}}
             lastCalledCell={activeFrame?.actor === opponentIndex ? activeFrame.cell ?? null : null}
             enablePinchZoom

@@ -5,12 +5,13 @@ import {
   applyCallCell,
   applyPlaceDecoy,
   applyPlaceMine,
-  applySubmarineRelocate,
   applyTankScan,
   applyTurnTimeout,
   areAdjacent,
+  cancelRematch,
   canPlaceDecoyAt,
   createInitialGameState,
+  declineRematch,
   getAdjacentCells,
   isValidCell,
   joinSecondPlayer,
@@ -19,6 +20,7 @@ import {
   randomizePlacements,
   requestRematch,
   setPlayerReady,
+  validateRoomSettings,
   type CellId,
   type GameState,
   type RoomSettings,
@@ -125,8 +127,8 @@ describe('Setup & Unit Placement Validation', () => {
   });
 });
 
-describe('Calling Cells, Injured-Once-Per-Type, Destroyed Units Going Silent, Extra Turn', () => {
-  it('reports injured types once per type with no counts or numbering', () => {
+describe('Calling Cells, Injured Counts, Destroyed Units Going Silent, Extra Turn', () => {
+  it('reports injured counts per type when multiple units touch a cell', () => {
     // P1 has two armies at I1 and I2, plus submarine at J1
     const state = startPlayingGame();
     // P0 calls J2 -> touches I1 (army), I2 (army), I3 (empty), J1 (submarine), J3 (empty)
@@ -136,8 +138,8 @@ describe('Calling Cells, Injured-Once-Per-Type, Destroyed Units Going Silent, Ex
 
     const record = res.state.players[0]!.calledOpponentCells['J2'];
     expect(record.hit).toBe('nothing');
-    expect(record.injuredTypes).toEqual(['submarine', 'army']);
-    expect(record.summaryText).toBe('Submarine injured, Army injured');
+    expect(record.injuredCounts).toEqual({ submarine: 1, army: 2 });
+    expect(record.summaryText).toBe('Submarine injured, 2 Armies injured');
     // Turn passes to P1 because J2 was empty
     expect(res.state.currentTurn).toBe(1);
     expect(res.state.isExtraTurn).toBe(false);
@@ -167,7 +169,7 @@ describe('Calling Cells, Injured-Once-Per-Type, Destroyed Units Going Silent, Ex
     expect(state.isExtraTurn).toBe(true);
     expect(state.players[0]!.calledOpponentCells['D4'].hit).toBe('unit');
     expect(state.players[0]!.calledOpponentCells['D4'].destroyedUnitType).toBe('tank');
-    expect(state.players[0]!.calledOpponentCells['D4'].injuredTypes).toEqual(['tank', 'army']);
+    expect(state.players[0]!.calledOpponentCells['D4'].injuredCounts).toEqual({ tank: 1, army: 1 });
 
     // P0 uses extra turn to call E5: destroys second Tank, D5 Army is adjacent,
     // D4 Tank is already destroyed so it does NOT trigger Tank injured!
@@ -177,14 +179,14 @@ describe('Calling Cells, Injured-Once-Per-Type, Destroyed Units Going Silent, Ex
     state = r2.state;
     expect(state.currentTurn).toBe(0);
     expect(state.isExtraTurn).toBe(true);
-    expect(state.players[0]!.calledOpponentCells['E5'].injuredTypes).toEqual(['army']);
+    expect(state.players[0]!.calledOpponentCells['E5'].injuredCounts).toEqual({ army: 1 });
 
     // P0 uses extra turn to call D5: destroys Army; both adjacent Tanks (D4, E5) are destroyed => silent!
     const r3 = applyCallCell(state, 0, 'D5');
     expect(r3.ok).toBe(true);
     if (!r3.ok) return;
     state = r3.state;
-    expect(state.players[0]!.calledOpponentCells['D5'].injuredTypes).toEqual([]);
+    expect(state.players[0]!.calledOpponentCells['D5'].injuredCounts).toEqual({});
     expect(state.players[0]!.calledOpponentCells['D5'].summaryText).toBe('Army destroyed!');
 
     // Calling an already-called cell is rejected
@@ -212,7 +214,7 @@ describe('Mine Rules & No-Stacking Skip Logic', () => {
     expect(c1.ok).toBe(true);
     if (!c1.ok) return;
     state = c1.state;
-    expect(state.players[1]!.calledOpponentCells['H4'].injuredTypes).toEqual([]);
+    expect(state.players[1]!.calledOpponentCells['H4'].injuredCounts).toEqual({});
     expect(state.currentTurn).toBe(0);
 
     // P0 cannot place a mine? Already used! Wait: P0 cannot call H5 because H5 is P0's own board;
@@ -229,7 +231,7 @@ describe('Mine Rules & No-Stacking Skip Logic', () => {
     if (!c3.ok) return;
     state = c3.state;
     expect(state.players[1]!.calledOpponentCells['H5'].hit).toBe('mine');
-    expect(state.players[0]!.mine?.active).toBe(false);
+    expect(state.players[0]!.mines[0]?.active).toBe(false);
     expect(state.players[1]!.pendingMineSkip).toBe(true);
     expect(state.currentTurn).toBe(0);
 
@@ -323,7 +325,7 @@ describe('Decoy Placement Validation & Behaviour', () => {
     expect(nearDecoy.ok).toBe(true);
     if (!nearDecoy.ok) return;
     state = nearDecoy.state;
-    expect(state.players[0]!.calledOpponentCells['A7'].injuredTypes).toEqual(['firefighter']);
+    expect(state.players[0]!.calledOpponentCells['A7'].injuredCounts).toEqual({ firefighter: 1 });
 
     // P1 passes turn back via call on B12
     state = (applyCallCell(state, 1, 'B12') as { ok: true; state: GameState }).state;
@@ -334,7 +336,7 @@ describe('Decoy Placement Validation & Behaviour', () => {
     if (!hitDecoy.ok) return;
     state = hitDecoy.state;
     expect(state.players[0]!.calledOpponentCells['A8'].hit).toBe('decoy');
-    expect(state.players[1]!.decoy?.active).toBe(false);
+    expect(state.players[1]!.decoys[0]?.active).toBe(false);
     expect(state.currentTurn).toBe(1);
     expect(state.isExtraTurn).toBe(false);
 
@@ -343,57 +345,7 @@ describe('Decoy Placement Validation & Behaviour', () => {
     const afterReveal = applyCallCell(state, 0, 'A9');
     expect(afterReveal.ok).toBe(true);
     if (!afterReveal.ok) return;
-    expect(afterReveal.state.players[0]!.calledOpponentCells['A9'].injuredTypes).toEqual([]);
-  });
-});
-
-describe('Submarine Safe-Move Relocate Validation', () => {
-  it('allows moving 1 cell in 8 directions only to uncalled, unoccupied cells, and blocks dead submarines', () => {
-    let state = startPlayingGame();
-
-    // P0 calls B2 -> misses, passes turn to P1
-    state = (applyCallCell(state, 0, 'B2') as { ok: true; state: GameState }).state;
-    // P1 calls B2 -> misses, passes turn back to P0 (now B2 on P0's board IS called by P1!)
-    state = (applyCallCell(state, 1, 'B2') as { ok: true; state: GameState }).state;
-
-    // P0 has submarine at A1 and submarine at A3.
-    // Moving A1 -> B2 must fail (safe-move rule: B2 called by opponent)
-    expect(applySubmarineRelocate(state, 0, 'A1', 'B2').ok).toBe(false);
-
-    // Moving A1 -> A3 must fail (occupied by P0's other submarine)
-    expect(applySubmarineRelocate(state, 0, 'A1', 'A3').ok).toBe(false);
-
-    // Moving A1 -> C1 must fail (distance > 1)
-    expect(applySubmarineRelocate(state, 0, 'A1', 'C1').ok).toBe(false);
-
-    // Moving A1 -> B1 succeeds!
-    const moved = applySubmarineRelocate(state, 0, 'A1', 'B1');
-    expect(moved.ok).toBe(true);
-    if (!moved.ok) return;
-    state = moved.state;
-    expect(state.players[0]!.units.find((u) => u.id === 'submarine-1')?.cell).toBe('B1');
-    expect(state.players[0]!.usedAbilities.submarineRelocate).toBe(true);
-    expect(state.logs[0].kind).toBe('submarine_relocate');
-    expect(state.logs[0].cell).toBeUndefined();
-    expect(state.currentTurn).toBe(1);
-
-    // Cannot use Submarine Relocate twice
-    state = (applyCallCell(state, 1, 'J12') as { ok: true; state: GameState }).state;
-    expect(applySubmarineRelocate(state, 0, 'B1', 'A1').ok).toBe(false);
-  });
-
-  it('forbids Submarine Relocate if all submarines are destroyed', () => {
-    let state = startPlayingGame();
-    // P0 misses J12 -> P1 destroys both P0 submarines (A1, A3) via extra turn
-    state = (applyCallCell(state, 0, 'J12') as { ok: true; state: GameState }).state;
-    state = (applyCallCell(state, 1, 'A1') as { ok: true; state: GameState }).state;
-    state = (applyCallCell(state, 1, 'A3') as { ok: true; state: GameState }).state;
-    // P1 misses J12 on extra turn -> turn to P0
-    state = (applyCallCell(state, 1, 'J12') as { ok: true; state: GameState }).state;
-
-    const view = projectStateForPlayer(state, 0);
-    expect(view.yourAbilities.submarineRelocate.canUseNow).toBe(false);
-    expect(applySubmarineRelocate(state, 0, 'A1', 'B1').ok).toBe(false);
+    expect(afterReveal.state.players[0]!.calledOpponentCells['A9'].injuredCounts).toEqual({});
   });
 });
 
@@ -434,9 +386,12 @@ describe('Tank Scan Validation', () => {
 });
 
 describe('Room Toggles (Classic Mode), Win Condition, Hidden-State Projection & Rematch', () => {
-  it('enforces Classic room toggles when optional features are switched off', () => {
-    const state = startPlayingGame(P0_DEFAULT, P1_DEFAULT, CLASSIC_ROOM_SETTINGS);
-    expect(applySubmarineRelocate(state, 0, 'A1', 'B1').ok).toBe(false);
+  it('enforces zero-limit room settings when optional features are switched off', () => {
+    const state = startPlayingGame(P0_DEFAULT, P1_DEFAULT, {
+      ruleset: 'advanced',
+      limits: { mines: 0, decoys: 0, scans: 0 },
+      turnTimerSeconds: 0,
+    });
     expect(applyTankScan(state, 0, 'row', 'D').ok).toBe(false);
     expect(applyPlaceMine(state, 0, 'H5').ok).toBe(false);
     expect(applyPlaceDecoy(state, 0, 'H5', 'army').ok).toBe(false);
@@ -513,6 +468,255 @@ describe('Room Toggles (Classic Mode), Win Condition, Hidden-State Projection & 
     expect(timedOutWithSkip.state.currentTurn).toBe(0);
     expect(timedOutWithSkip.state.logs[0].kind).toBe('turn_skipped');
     expect(timedOutWithSkip.state.logs[1].kind).toBe('turn_timeout');
+  });
+});
+
+describe('Rulesets, Limits, Counters & Mine A-A-B Sequence', () => {
+  it('defaults Classic to fixed 1/1/1 limits and rejects out-of-range Advanced limits', () => {
+    const classic = validateRoomSettings({ ruleset: 'classic', limits: { mines: 5, decoys: 3, scans: 3 } });
+    expect(classic.ok).toBe(true);
+    if (classic.ok) {
+      expect(classic.settings.limits).toEqual({ mines: 1, decoys: 1, scans: 1 });
+    }
+
+    expect(validateRoomSettings({ ruleset: 'advanced', limits: { mines: 6, decoys: 2, scans: 2 } }).ok).toBe(false);
+    expect(validateRoomSettings({ ruleset: 'advanced', limits: { mines: 3, decoys: 4, scans: 2 } }).ok).toBe(false);
+    expect(validateRoomSettings({ ruleset: 'advanced', limits: { mines: 3, decoys: 2, scans: 4 } }).ok).toBe(false);
+    expect(validateRoomSettings({ ruleset: 'advanced', limits: { mines: -1, decoys: 0, scans: 0 } }).ok).toBe(false);
+  });
+
+  it('costs the whole turn for each action and disables buttons when counters reach 0', () => {
+    let state = startPlayingGame(P0_DEFAULT, P1_DEFAULT, CLASSIC_ROOM_SETTINGS);
+
+    const mRes = applyPlaceMine(state, 0, 'H5');
+    expect(mRes.ok).toBe(true);
+    if (!mRes.ok) return;
+    state = mRes.state;
+    expect(state.currentTurn).toBe(1);
+    expect(state.players[0]!.abilityCounts.minesLeft).toBe(0);
+
+    const dRes = applyPlaceDecoy(state, 1, 'A6', 'army');
+    expect(dRes.ok).toBe(true);
+    if (!dRes.ok) return;
+    state = dRes.state;
+    expect(state.currentTurn).toBe(0);
+    expect(state.players[1]!.abilityCounts.decoysLeft).toBe(0);
+
+    const sRes = applyTankScan(state, 0, 'row', 'E');
+    expect(sRes.ok).toBe(true);
+    if (!sRes.ok) return;
+    state = sRes.state;
+    expect(state.currentTurn).toBe(1);
+    expect(state.players[0]!.abilityCounts.scansLeft).toBe(0);
+
+    state = (applyCallCell(state, 1, 'J12') as { ok: true; state: GameState }).state;
+    const view0 = projectStateForPlayer(state, 0);
+    expect(view0.yourAbilities.mine.canUseNow).toBe(false);
+    expect(view0.yourAbilities.mine.reasonIfDisabled).toBe('No mines left');
+    expect(view0.yourAbilities.tankScan.canUseNow).toBe(false);
+    expect(view0.yourAbilities.tankScan.reasonIfDisabled).toBe('No scans left');
+    expect(applyPlaceMine(state, 0, 'H6').ok).toBe(false);
+    expect(applyTankScan(state, 0, 'row', 'A').ok).toBe(false);
+  });
+
+  it('enforces exact Mine sequence: A places mine, B calls mined cell -> turn order is A, A, B', () => {
+    let state = startPlayingGame(P0_DEFAULT, P1_DEFAULT, CLASSIC_ROOM_SETTINGS);
+    const turnHistory: number[] = [];
+
+    state = (applyPlaceMine(state, 0, 'H5') as { ok: true; state: GameState }).state;
+    expect(state.currentTurn).toBe(1);
+
+    const hitMine = applyCallCell(state, 1, 'H5');
+    expect(hitMine.ok).toBe(true);
+    if (!hitMine.ok) return;
+    state = hitMine.state;
+    expect(state.players[1]!.calledOpponentCells['H5'].hit).toBe('mine');
+    expect(state.players[0]!.mines[0]?.active).toBe(false);
+
+    turnHistory.push(state.currentTurn); // A (0)
+    state = (applyCallCell(state, 0, 'J12') as { ok: true; state: GameState }).state;
+    expect(state.mineBonusTurnFor).toBe(0);
+    turnHistory.push(state.currentTurn); // A (0)
+    state = (applyCallCell(state, 0, 'J11') as { ok: true; state: GameState }).state;
+    expect(state.mineBonusTurnFor).toBeNull();
+    turnHistory.push(state.currentTurn); // B (1)
+
+    expect(turnHistory).toEqual([0, 0, 1]);
+  });
+
+  it('supports multiple mines in Advanced ruleset and stops at limit', () => {
+    let state = startPlayingGame(P0_DEFAULT, P1_DEFAULT, {
+      ruleset: 'advanced',
+      limits: { mines: 3, decoys: 2, scans: 2 },
+      turnTimerSeconds: 0,
+    });
+
+    state = (applyPlaceMine(state, 0, 'H1') as { ok: true; state: GameState }).state;
+    state = (applyCallCell(state, 1, 'J12') as { ok: true; state: GameState }).state;
+    state = (applyPlaceMine(state, 0, 'H2') as { ok: true; state: GameState }).state;
+    state = (applyCallCell(state, 1, 'J11') as { ok: true; state: GameState }).state;
+    state = (applyPlaceMine(state, 0, 'H3') as { ok: true; state: GameState }).state;
+    state = (applyCallCell(state, 1, 'J10') as { ok: true; state: GameState }).state;
+
+    expect(state.players[0]!.mines).toHaveLength(3);
+    expect(state.players[0]!.abilityCounts.minesLeft).toBe(0);
+    expect(applyPlaceMine(state, 0, 'H4').ok).toBe(false);
+  });
+
+  it('handles rematch cancel and decline cleanly', () => {
+    let state = startPlayingGame();
+    for (const u of P1_DEFAULT) {
+      state = (applyCallCell(state, 0, u.cell) as { ok: true; state: GameState }).state;
+    }
+    expect(state.phase).toBe('finished');
+
+    state = (requestRematch(state, 0) as { ok: true; state: GameState }).state;
+    expect(state.players[0]!.wantsRematch).toBe(true);
+
+    state = (cancelRematch(state, 0) as { ok: true; state: GameState }).state;
+    expect(state.players[0]!.wantsRematch).toBe(false);
+
+    state = (requestRematch(state, 0) as { ok: true; state: GameState }).state;
+    state = (declineRematch(state, 1) as { ok: true; state: GameState }).state;
+    expect(state.players[0]!.wantsRematch).toBe(false);
+    expect(state.players[1]!.wantsRematch).toBe(false);
+    expect(state.phase).toBe('finished');
+  });
+});
+
+describe('Injured Counts', () => {
+  it('counts two armies touching one cell as { army: 2 } and formats "2 Armies injured"', () => {
+    const p1: UnitPlacementInput[] = [
+      { type: 'submarine', cell: 'A1' },
+      { type: 'submarine', cell: 'A12' },
+      { type: 'tank', cell: 'C1' },
+      { type: 'tank', cell: 'C12' },
+      { type: 'firefighter', cell: 'E1' },
+      { type: 'firefighter', cell: 'E12' },
+      { type: 'army', cell: 'F7' },
+      { type: 'army', cell: 'F9' },
+    ];
+    const state = startPlayingGame(P0_DEFAULT, p1);
+    const res = applyCallCell(state, 0, 'F8');
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    const record = res.state.players[0]!.calledOpponentCells['F8'];
+    expect(record.injuredCounts).toEqual({ army: 2 });
+    expect(record.summaryText).toBe('2 Armies injured');
+  });
+
+  it('counts 1 Army + 1 Tank touching one cell', () => {
+    const p1: UnitPlacementInput[] = [
+      { type: 'submarine', cell: 'A1' },
+      { type: 'submarine', cell: 'A12' },
+      { type: 'tank', cell: 'E7' },
+      { type: 'tank', cell: 'C12' },
+      { type: 'firefighter', cell: 'C1' },
+      { type: 'firefighter', cell: 'E12' },
+      { type: 'army', cell: 'F9' },
+      { type: 'army', cell: 'J12' },
+    ];
+    const state = startPlayingGame(P0_DEFAULT, p1);
+    const res = applyCallCell(state, 0, 'F8');
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    const record = res.state.players[0]!.calledOpponentCells['F8'];
+    expect(record.injuredCounts).toEqual({ tank: 1, army: 1 });
+    expect(record.summaryText).toBe('Tank injured, Army injured');
+  });
+
+  it('includes an active decoy in the injured count for its disguised unit type', () => {
+    const p1: UnitPlacementInput[] = [
+      { type: 'submarine', cell: 'A1' },
+      { type: 'submarine', cell: 'A12' },
+      { type: 'tank', cell: 'C1' },
+      { type: 'tank', cell: 'C12' },
+      { type: 'firefighter', cell: 'E1' },
+      { type: 'firefighter', cell: 'E12' },
+      { type: 'army', cell: 'F7' },
+      { type: 'army', cell: 'J12' },
+    ];
+    let state = startPlayingGame(P0_DEFAULT, p1);
+    // P0 misses at J1, then P1 places an Army decoy at F9
+    state = (applyCallCell(state, 0, 'J1') as { ok: true; state: GameState }).state;
+    state = (applyPlaceDecoy(state, 1, 'F9', 'army') as { ok: true; state: GameState }).state;
+
+    const res = applyCallCell(state, 0, 'F8');
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.state.players[0]!.calledOpponentCells['F8'].injuredCounts).toEqual({ army: 2 });
+    expect(res.state.players[0]!.calledOpponentCells['F8'].summaryText).toBe('2 Armies injured');
+  });
+
+  it('excludes previously destroyed units from the injured count', () => {
+    const p1: UnitPlacementInput[] = [
+      { type: 'submarine', cell: 'A1' },
+      { type: 'submarine', cell: 'A12' },
+      { type: 'tank', cell: 'C1' },
+      { type: 'tank', cell: 'C12' },
+      { type: 'firefighter', cell: 'E1' },
+      { type: 'firefighter', cell: 'E12' },
+      { type: 'army', cell: 'F7' },
+      { type: 'army', cell: 'F9' },
+    ];
+    let state = startPlayingGame(P0_DEFAULT, p1);
+    // Destroy F7 first (grants extra turn to P0)
+    state = (applyCallCell(state, 0, 'F7') as { ok: true; state: GameState }).state;
+    const res = applyCallCell(state, 0, 'F8');
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.state.players[0]!.calledOpponentCells['F8'].injuredCounts).toEqual({ army: 1 });
+    expect(res.state.players[0]!.calledOpponentCells['F8'].summaryText).toBe('Army injured');
+  });
+
+  it('excludes the unit destroyed by this very call from the injured count', () => {
+    const p1: UnitPlacementInput[] = [
+      { type: 'submarine', cell: 'A1' },
+      { type: 'submarine', cell: 'A12' },
+      { type: 'tank', cell: 'C1' },
+      { type: 'tank', cell: 'C12' },
+      { type: 'firefighter', cell: 'E1' },
+      { type: 'firefighter', cell: 'E12' },
+      { type: 'army', cell: 'F7' },
+      { type: 'army', cell: 'F8' },
+    ];
+    const state = startPlayingGame(P0_DEFAULT, p1);
+    const res = applyCallCell(state, 0, 'F7');
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.state.players[0]!.calledOpponentCells['F7'].injuredCounts).toEqual({ army: 1 });
+  });
+
+  it('excludes mines from the injured count', () => {
+    let state = startPlayingGame();
+    state = (applyCallCell(state, 0, 'A5') as { ok: true; state: GameState }).state;
+    state = (applyPlaceMine(state, 1, 'F8') as { ok: true; state: GameState }).state;
+    const res = applyCallCell(state, 0, 'F7');
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.state.players[0]!.calledOpponentCells['F7'].injuredCounts).toEqual({});
+    expect(res.state.players[0]!.calledOpponentCells['F7'].summaryText).toBe('Nothing');
+  });
+
+  it('excludes non-adjacent cells from the injured count', () => {
+    const p1: UnitPlacementInput[] = [
+      { type: 'submarine', cell: 'A1' },
+      { type: 'submarine', cell: 'A12' },
+      { type: 'tank', cell: 'C1' },
+      { type: 'tank', cell: 'C12' },
+      { type: 'firefighter', cell: 'E1' },
+      { type: 'firefighter', cell: 'E12' },
+      { type: 'army', cell: 'F6' },
+      { type: 'army', cell: 'F10' },
+    ];
+    const state = startPlayingGame(P0_DEFAULT, p1);
+    const res = applyCallCell(state, 0, 'F8');
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.state.players[0]!.calledOpponentCells['F8'].injuredCounts).toEqual({});
+    expect(res.state.players[0]!.calledOpponentCells['F8'].summaryText).toBe('Nothing');
   });
 });
 

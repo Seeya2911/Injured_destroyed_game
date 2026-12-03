@@ -22,7 +22,7 @@ interface SetupScreenProps {
 }
 
 const UNIT_ABILITY_SUBTITLE: Record<UnitType, string> = {
-  submarine: 'Can relocate once per game',
+  submarine: 'No special ability',
   tank: 'Can scan a row or column',
   firefighter: 'No special ability',
   army: 'No special ability',

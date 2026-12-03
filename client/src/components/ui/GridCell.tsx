@@ -11,7 +11,7 @@ import {
 } from '@injured-destroyed/shared';
 import {
   describeNoteKind,
-  getEffectiveInjuredTypes,
+  getEffectiveInjuredEntries,
   noteKindToUnitType,
   type ClientCellNote,
 } from '../../utils/notes';
@@ -35,7 +35,6 @@ export interface GridCellProps
   unit?: BoardUnit;
   mine?: MineTrap | null;
   decoy?: DecoyTrap | null;
-  latestOppRelocateTurn?: number;
   selected?: boolean;
   lastCalled?: boolean;
   highlighted?: boolean;
@@ -59,15 +58,11 @@ export function buildCellTooltip(
   note?: ClientCellNote,
   unit?: BoardUnit,
   mine?: MineTrap | null,
-  decoy?: DecoyTrap | null,
-  latestOppRelocateTurn = 0
+  decoy?: DecoyTrap | null
 ): string {
   if (mode === 'rough' || mode === 'replay') {
     if (call) {
-      const { visible, erasedSubmarineClue } = getEffectiveInjuredTypes(
-        call,
-        latestOppRelocateTurn
-      );
+      const entries = getEffectiveInjuredEntries(call);
       if (call.hit === 'unit' && call.destroyedUnitType) {
         return `${cellId}: called. ${UNIT_META[call.destroyedUnitType].label} destroyed!`;
       }
@@ -77,16 +72,13 @@ export function buildCellTooltip(
       if (call.hit === 'decoy') {
         return `${cellId}: called. Decoy hit (false clue).`;
       }
-      if (visible.length > 0) {
-        const names = visible.map((t) => UNIT_META[t].label);
-        const joined =
-          names.length === 1
-            ? `${names[0]} injured (a${names[0].startsWith('A') ? 'n' : ''} ${names[0]} is touching this cell)`
-            : `${names.join(' and ')} injured (touching this cell)`;
-        return `${cellId}: called. ${joined}.`;
-      }
-      if (erasedSubmarineClue) {
-        return `${cellId}: called. Previous Submarine clue cleared after relocation.`;
+      if (entries.length > 0) {
+        const phrases = entries.map(({ type, count }) =>
+          count === 1
+            ? `${UNIT_META[type].label} injured (at least one ${UNIT_META[type].label} touches this cell)`
+            : `${count} ${UNIT_META[type].pluralLabel} injured (${count} ${UNIT_META[type].pluralLabel} are touching this cell)`
+        );
+        return `${cellId}: called. ${phrases.join(', ')}.`;
       }
       return `${cellId}: called. Nothing nearby.`;
     }
@@ -123,7 +115,6 @@ export function GridCell({
   unit,
   mine = null,
   decoy = null,
-  latestOppRelocateTurn = 0,
   selected = false,
   lastCalled = false,
   highlighted = false,
@@ -153,8 +144,7 @@ export function GridCell({
     note,
     unit,
     mine,
-    decoy,
-    latestOppRelocateTurn
+    decoy
   );
 
   // Determine border & background classes by priority
@@ -227,7 +217,6 @@ export function GridCell({
         <RoughCellInner
           call={call}
           note={note}
-          latestOppRelocateTurn={latestOppRelocateTurn}
         />
       ) : (
         <FairCellInner unit={unit} mine={mine} decoy={decoy} call={call} />
@@ -239,17 +228,13 @@ export function GridCell({
 function RoughCellInner({
   call,
   note,
-  latestOppRelocateTurn,
 }: {
   call?: CalledCellRecord;
   note?: ClientCellNote;
-  latestOppRelocateTurn: number;
 }) {
   if (call) {
-    const { visible: injuredVisible } = getEffectiveInjuredTypes(
-      call,
-      latestOppRelocateTurn
-    );
+    const injuredEntries = getEffectiveInjuredEntries(call);
+    const injuredVisible = injuredEntries.map((e) => e.type);
 
     if (call.hit === 'unit' && call.destroyedUnitType) {
       return (
@@ -287,21 +272,31 @@ function RoughCellInner({
       );
     }
 
-    if (injuredVisible.length > 0) {
+    if (injuredEntries.length > 0) {
       return (
         <div className="relative flex items-center justify-center w-full h-full px-0.5">
           <div
             className={`flex items-center justify-center flex-wrap gap-0.5 ${
-              injuredVisible.length > 2 ? 'scale-90' : ''
+              injuredEntries.length > 2 ? 'scale-90' : ''
             }`}
           >
-            {injuredVisible.map((t) => (
-              <UnitIcon
-                key={t}
-                type={t}
-                className={injuredVisible.length > 1 ? 'w-3 h-3 sm:w-3.5 sm:h-3.5' : 'w-[56%] h-[56%] min-w-[14px] min-h-[14px]'}
-                style={{ color: UNIT_COLORS[t] }}
-              />
+            {injuredEntries.map(({ type, count }) => (
+              <span key={type} className="relative inline-flex items-center justify-center">
+                <UnitIcon
+                  type={type}
+                  className={
+                    injuredEntries.length > 1
+                      ? 'w-3 h-3 sm:w-3.5 sm:h-3.5'
+                      : 'w-[56%] h-[56%] min-w-[14px] min-h-[14px]'
+                  }
+                  style={{ color: UNIT_COLORS[type] }}
+                />
+                {count >= 2 && (
+                  <span className="font-coord-mono text-[9px] font-bold leading-none text-[#E8F1F5] bg-[#0A1520]/90 border border-[#25475A] rounded px-0.5 -ml-0.5">
+                    {count}
+                  </span>
+                )}
+              </span>
             ))}
           </div>
           <span

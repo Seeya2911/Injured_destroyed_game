@@ -7,6 +7,7 @@ import {
   ROWS,
   UNIT_META,
   UNIT_TYPES,
+  formatInjuredCountsPhrase,
   getAdjacentCells,
   getColCells,
   getRowCells,
@@ -23,9 +24,7 @@ import {
   applyInjuredNeighborsShortcut,
   applyNoteToCells,
   applyNothingNeighborsShortcut,
-  applySubmarineRelocationToNotes,
   clearNotesOnCells,
-  getLatestOpponentRelocateTurn,
   type ClientNotesMap,
   type ManualNoteKind,
 } from '../utils/notes';
@@ -150,12 +149,7 @@ export function GamePlayScreen({
     }
   }, [abilityMode.kind]);
 
-  const latestOppRelocateTurn = useMemo(
-    () => getLatestOpponentRelocateTurn(view.logs, view.you),
-    [view.logs, view.you]
-  );
-
-  // React to incoming server log events (stamps, sounds, mine skip, relocate clue wipe, tank scan brackets)
+  // React to incoming server log events (stamps, sounds, mine skip, tank scan brackets)
   useEffect(() => {
     const newEntries = view.logs.filter((l) => !seenLogIdsRef.current.has(l.id));
     if (newEntries.length === 0) return;
@@ -171,29 +165,19 @@ export function GamePlayScreen({
       return () => window.clearTimeout(t);
     }
 
-    // 2. Check if opponent relocated a Submarine
-    const oppRelocated = newEntries.some(
-      (e) => e.kind === 'submarine_relocate' && e.actor !== view.you
-    );
-    if (oppRelocated) {
-      soundEngine.playSonarPing();
-      setRoughNotes((prev) => applySubmarineRelocationToNotes(prev).next);
-      onShowToast(
-        "Opponent's submarine moved: submarine clues erased, some 'Empty' notes may be outdated."
-      );
-    }
-
-    // 3. Check newest call or my tank_scan for prominent over-board result stamp
+    // 2. Check newest call or my tank_scan for prominent over-board result stamp
     const latestEvent = newEntries.find((e) => e.kind === 'call' || e.kind === 'tank_scan');
     if (!latestEvent) return;
 
     if (latestEvent.kind === 'call') {
       const isMine = latestEvent.actor === view.you;
       const actorPhrase = isMine ? 'You called' : 'Opponent called';
-      const injuredLabels = (latestEvent.injuredTypes ?? []).map((t) => UNIT_META[t].label);
-      const injuredHeadline = (latestEvent.injuredTypes ?? [])
-        .map((t) => UNIT_META[t].injuredStamp.toUpperCase())
-        .join(', ');
+      const injuredCounts = latestEvent.injuredCounts ?? {};
+      const injuredEntries = UNIT_TYPES.flatMap((t) => {
+        const count = injuredCounts[t] ?? 0;
+        return count > 0 ? [{ type: t, count }] : [];
+      });
+      const injuredHeadline = formatInjuredCountsPhrase(injuredCounts).toUpperCase();
 
       let nextStamp: StampDisplay;
       if (latestEvent.hit === 'unit' && latestEvent.destroyedUnitType) {
@@ -230,16 +214,25 @@ export function GamePlayScreen({
             : `${actorPhrase} ${latestEvent.cell}: opponent hit your Decoy!`,
           variant: 'decoy',
         };
-      } else if (injuredLabels.length > 0) {
+      } else if (injuredEntries.length > 0) {
         soundEngine.playStampThud(false);
-        const firstType = latestEvent.injuredTypes![0];
-        const firstLabel = UNIT_META[firstType].label;
-        const multiSuffix =
-          injuredLabels.length > 1
-            ? `${injuredLabels.join(', ')} are next to it.`
-            : isMine
-              ? `an enemy ${firstLabel} is next to it.`
-              : `one of your ${UNIT_META[firstType].pluralLabel} is next to it.`;
+        const first = injuredEntries[0];
+        const firstMeta = UNIT_META[first.type];
+        let multiSuffix: string;
+        if (injuredEntries.length > 1) {
+          const parts = injuredEntries.map(({ type, count }) =>
+            count === 1 ? `1 ${UNIT_META[type].label}` : `${count} ${UNIT_META[type].pluralLabel}`,
+          );
+          multiSuffix = `${parts.join(', ')} are next to it.`;
+        } else if (first.count === 1) {
+          multiSuffix = isMine
+            ? `an enemy ${firstMeta.label} is next to it.`
+            : `one of your ${firstMeta.pluralLabel} is next to it.`;
+        } else {
+          multiSuffix = isMine
+            ? `${first.count} enemy ${firstMeta.pluralLabel} are next to it.`
+            : `${first.count} of your ${firstMeta.pluralLabel} are next to it.`;
+        }
         nextStamp = {
           id: latestEvent.id,
           headline: injuredHeadline,
@@ -283,13 +276,6 @@ export function GamePlayScreen({
       }
     }
   }, [view.logs, view.you, onMineSkippedBanner, onShowToast]);
-
-  // Notice fallback if relocate notice arrives before/without log check
-  useEffect(() => {
-    if (notice?.clearSubmarineNotes) {
-      setRoughNotes((prev) => applySubmarineRelocationToNotes(prev).next);
-    }
-  }, [notice]);
 
   // Auto-dismiss over-board stamps after ~2 seconds
   useEffect(() => {
@@ -374,25 +360,10 @@ export function GamePlayScreen({
   const fairHighlightedCells = useMemo(() => {
     const occupied = new Set<string>();
     for (const u of view.fairGrid.units) occupied.add(u.cell);
-    if (view.fairGrid.mine?.active) occupied.add(view.fairGrid.mine.cell);
-    if (view.fairGrid.decoy?.active) occupied.add(view.fairGrid.decoy.cell);
+    for (const m of view.fairGrid.mines) if (m.active) occupied.add(m.cell);
+    for (const d of view.fairGrid.decoys) if (d.active) occupied.add(d.cell);
 
     const calledByOpp = view.fairGrid.incomingCalls;
-
-    if (abilityMode.kind === 'submarine_relocate') {
-      if (!abilityMode.selectedSubCell) {
-        return new Set<CellId>(
-          view.fairGrid.units
-            .filter((u) => u.type === 'submarine' && u.alive)
-            .map((u) => u.cell)
-        );
-      }
-      return new Set<CellId>(
-        getAdjacentCells(abilityMode.selectedSubCell).filter(
-          (cell) => !occupied.has(cell) && !calledByOpp[cell]
-        )
-      );
-    }
 
     if (abilityMode.kind === 'place_mine') {
       return new Set<CellId>(
@@ -447,30 +418,6 @@ export function GamePlayScreen({
   const handleFairGridClick = async (cell: CellId) => {
     if (!isMyTurn || submitting) return;
 
-    if (abilityMode.kind === 'submarine_relocate') {
-      const livingSub = view.fairGrid.units.find(
-        (u) => u.cell === cell && u.type === 'submarine' && u.alive
-      );
-      if (livingSub && !abilityMode.selectedSubCell) {
-        setAbilityMode({ kind: 'submarine_relocate', selectedSubCell: cell });
-        soundEngine.playPenScribble();
-        return;
-      }
-      if (abilityMode.selectedSubCell === cell) {
-        setAbilityMode({ kind: 'submarine_relocate', selectedSubCell: null });
-        return;
-      }
-      if (abilityMode.selectedSubCell && fairHighlightedCells?.has(cell)) {
-        const res = await dispatchGameIntent({
-          type: 'submarine_relocate',
-          fromCell: abilityMode.selectedSubCell,
-          toCell: cell,
-        });
-        if (res.ok) setAbilityMode({ kind: 'none' });
-      }
-      return;
-    }
-
     if (abilityMode.kind === 'place_mine' && fairHighlightedCells?.has(cell)) {
       const res = await dispatchGameIntent({ type: 'place_mine', cell });
       if (res.ok) {
@@ -521,11 +468,6 @@ export function GamePlayScreen({
           } or press Esc to cancel.`
         : 'Click a column number or a row letter to scan it. Esc to cancel.';
     }
-    if (abilityMode.kind === 'submarine_relocate') {
-      return abilityMode.selectedSubCell
-        ? `Submarine at ${abilityMode.selectedSubCell} chosen — click a glowing green neighbour on Fair Grid (Esc to cancel).`
-        : 'Click one of your living Submarines on the Fair Grid to see safe moves (Esc to cancel).';
-    }
     if (abilityMode.kind === 'place_mine') {
       return 'Click any glowing green empty, uncalled cell on the Fair Grid to hide your Mine (Esc to cancel).';
     }
@@ -546,17 +488,14 @@ export function GamePlayScreen({
       return 'Mine skip pending: pick an uncalled cell on the Rough Grid to attack before your skip triggers.';
     }
     const latestMyCall = view.logs.find((l) => l.kind === 'call' && l.actor === view.you);
-    if (
-      latestMyCall?.cell &&
-      latestMyCall.injuredTypes &&
-      latestMyCall.injuredTypes.length > 0 &&
-      latestMyCall.turnNumber >= latestOppRelocateTurn
-    ) {
-      const firstLabel = UNIT_META[latestMyCall.injuredTypes[0]].label;
-      return `${firstLabel} injured at ${latestMyCall.cell}! A ${firstLabel} is touching it — try its neighbours or press N for shortcuts.`;
+    const latestMyInjuredPhrase = latestMyCall?.cell
+      ? formatInjuredCountsPhrase(latestMyCall.injuredCounts)
+      : '';
+    if (latestMyCall?.cell && latestMyInjuredPhrase) {
+      return `${latestMyInjuredPhrase} at ${latestMyCall.cell}! Try its neighbours or press N for shortcuts.`;
     }
     return 'Pick any cell on the Rough Grid to attack (Shift/drag selects multiple cells for notes, right-click or N opens notes).';
-  }, [abilityMode, scanPendingTarget, selectedCells.length, isMyTurn, view.pendingMineSkip.you, view.logs, view.you, latestOppRelocateTurn]);
+  }, [abilityMode, scanPendingTarget, selectedCells.length, isMyTurn, view.pendingMineSkip.you, view.logs, view.you]);
 
   const latestCallEntry = view.logs.find((l) => l.kind === 'call');
   const latestCalledRough =
@@ -603,13 +542,29 @@ export function GamePlayScreen({
         tone: 'amber' as const,
       };
     }
-    if (latestCallEntry.injuredTypes && latestCallEntry.injuredTypes.length > 0) {
-      const first = UNIT_META[latestCallEntry.injuredTypes[0]].label;
+    const injuredPhrase = formatInjuredCountsPhrase(latestCallEntry.injuredCounts);
+    if (injuredPhrase) {
+      const injuredEntries = UNIT_TYPES.flatMap((t) => {
+        const count = latestCallEntry.injuredCounts?.[t] ?? 0;
+        return count > 0 ? [{ type: t, count }] : [];
+      });
+      const first = injuredEntries[0];
+      const firstMeta = UNIT_META[first.type];
+      const subline =
+        injuredEntries.length > 1
+          ? isMe
+            ? `${injuredPhrase} around ${cell}. Try the cells around it.`
+            : `Opponent called ${cell}: ${injuredPhrase}.`
+          : first.count === 1
+            ? isMe
+              ? `At least one ${firstMeta.label} touches ${cell}. Try the cells around it.`
+              : `Opponent called ${cell}. At least one of your ${firstMeta.pluralLabel} touches it.`
+            : isMe
+              ? `${first.count} ${firstMeta.pluralLabel} touch ${cell}. Try the cells around it.`
+              : `Opponent called ${cell}. ${first.count} of your ${firstMeta.pluralLabel} touch it.`;
       return {
-        headline: `${first.toUpperCase()} INJURED`,
-        subline: isMe
-          ? `A ${first} is touching ${cell}. Try the cells around it.`
-          : `Opponent called ${cell}. Your ${first} is next to it.`,
+        headline: injuredPhrase.toUpperCase(),
+        subline,
         tone: 'amber' as const,
       };
     }
@@ -798,7 +753,7 @@ export function GamePlayScreen({
               <span className="w-2 h-2 rounded-full bg-[#F5C84C]" />
               <span className="w-1 h-1 rounded-full bg-[#FF4D5E] absolute top-0.5 right-0.5" />
             </span>
-            Unit type is next to it
+            Unit type nearby (a small number shows how many)
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="w-4 h-4 rounded bg-[#FF4D5E]/15 border border-[#FF4D5E] inline-flex items-center justify-center">
@@ -944,7 +899,6 @@ export function GamePlayScreen({
             activeGlow={isMyTurn}
             calls={view.roughGrid.calls}
             roughNotes={roughNotes}
-            latestOppRelocateTurn={latestOppRelocateTurn}
             selectedCells={selectedCells}
             scanHighlight={scanPendingTarget}
             isScanMode={abilityMode.kind === 'tank_scan'}
@@ -982,7 +936,6 @@ export function GamePlayScreen({
               selectedCells={selectedCells}
               calls={view.roughGrid.calls}
               notes={roughNotes}
-              latestOppRelocateTurn={latestOppRelocateTurn}
               canUndo={undoStack.length > 0}
               onApplyNote={(kind: ManualNoteKind) => {
                 mutateNotesWithUndo((prev) =>
@@ -1026,19 +979,16 @@ export function GamePlayScreen({
             mode="fair"
             activeGlow={!isMyTurn}
             units={view.fairGrid.units}
-            mine={view.fairGrid.mine}
-            decoy={view.fairGrid.decoy}
+            mines={view.fairGrid.mines}
+            decoys={view.fairGrid.decoys}
             calls={view.fairGrid.incomingCalls}
             selectedCells={
-              abilityMode.kind === 'submarine_relocate' && abilityMode.selectedSubCell
-                ? [abilityMode.selectedSubCell]
-                : abilityMode.kind === 'place_decoy' && abilityMode.pendingCell
-                  ? [abilityMode.pendingCell]
-                  : []
+              abilityMode.kind === 'place_decoy' && abilityMode.pendingCell
+                ? [abilityMode.pendingCell]
+                : []
             }
             highlightedCells={fairHighlightedCells}
             dimInvalidCells={
-              abilityMode.kind === 'submarine_relocate' ||
               abilityMode.kind === 'place_mine' ||
               abilityMode.kind === 'place_decoy'
             }

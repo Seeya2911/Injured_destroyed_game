@@ -16,14 +16,13 @@ type GameSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 export interface GameNotice {
   id: number;
   kind:
-    | 'submarine_relocated'
     | 'trap_placed'
+    | 'mine_triggered'
     | 'mine_skipped'
     | 'turn_timeout'
     | 'opponent_disconnected'
     | 'opponent_reconnected';
   message: string;
-  clearSubmarineNotes?: boolean;
 }
 
 function createSocketConnection(): GameSocket {
@@ -48,6 +47,7 @@ export function useGameSocket() {
   const [view, setView] = useState<ClientGameView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<GameNotice | null>(null);
+  const [rematchDeclinedBy, setRematchDeclinedBy] = useState<string | null>(null);
   const noticeCounter = useRef(0);
 
   useEffect(() => {
@@ -86,6 +86,29 @@ export function useGameSocket() {
     socket.on('game:state', (nextView) => {
       setView(nextView);
       setError(null);
+      if (nextView.phase !== 'finished') {
+        setRematchDeclinedBy(null);
+      }
+    });
+
+    socket.on('rematch:requested', () => {
+      setRematchDeclinedBy(null);
+    });
+
+    socket.on('rematch:declined', (payload) => {
+      setRematchDeclinedBy(payload.name || 'Opponent');
+    });
+
+    socket.on('rematch:cancelled', () => {
+      setRematchDeclinedBy(null);
+    });
+
+    socket.on('queue:matched', (payload) => {
+      saveSession({ roomCode: payload.roomCode, playerToken: payload.playerToken });
+      const nextUrl = new URL(window.location.href);
+      nextUrl.pathname = '/';
+      nextUrl.searchParams.set('room', payload.roomCode);
+      window.history.replaceState({}, '', nextUrl.toString());
     });
 
     socket.on('game:notice', (incoming) => {
@@ -227,6 +250,7 @@ export function useGameSocket() {
   }, []);
 
   const requestRematch = useCallback((): Promise<{ ok: boolean; error?: string }> => {
+    setRematchDeclinedBy(null);
     return new Promise((resolve) => {
       const socket = socketRef.current;
       if (!socket) {
@@ -240,12 +264,82 @@ export function useGameSocket() {
     });
   }, []);
 
+  const acceptRematch = useCallback((): Promise<{ ok: boolean; error?: string }> => {
+    return new Promise((resolve) => {
+      const socket = socketRef.current;
+      if (!socket) {
+        resolve({ ok: false, error: 'Disconnected from server.' });
+        return;
+      }
+      socket.emit('game:rematch:accept', (res) => {
+        if (res && !res.ok) setError(res.error);
+        resolve(res ?? { ok: true });
+      });
+    });
+  }, []);
+
+  const declineRematch = useCallback((): Promise<{ ok: boolean; error?: string }> => {
+    return new Promise((resolve) => {
+      const socket = socketRef.current;
+      if (!socket) {
+        resolve({ ok: false, error: 'Disconnected from server.' });
+        return;
+      }
+      socket.emit('game:rematch:decline', (res) => {
+        if (res && !res.ok) setError(res.error);
+        resolve(res ?? { ok: true });
+      });
+    });
+  }, []);
+
+  const cancelRematch = useCallback((): Promise<{ ok: boolean; error?: string }> => {
+    return new Promise((resolve) => {
+      const socket = socketRef.current;
+      if (!socket) {
+        resolve({ ok: false, error: 'Disconnected from server.' });
+        return;
+      }
+      socket.emit('game:rematch:cancel', (res) => {
+        if (res && !res.ok) setError(res.error);
+        resolve(res ?? { ok: true });
+      });
+    });
+  }, []);
+
+  const joinQueue = useCallback((): Promise<{ ok: boolean; error?: string }> => {
+    return new Promise((resolve) => {
+      const socket = socketRef.current;
+      if (!socket) {
+        resolve({ ok: false, error: 'Disconnected from server.' });
+        return;
+      }
+      socket.emit('queue:join', (res) => {
+        if (res && !res.ok) setError(res.error);
+        resolve(res ?? { ok: true });
+      });
+    });
+  }, []);
+
+  const cancelQueue = useCallback((): Promise<{ ok: boolean }> => {
+    return new Promise((resolve) => {
+      const socket = socketRef.current;
+      if (!socket) {
+        resolve({ ok: true });
+        return;
+      }
+      socket.emit('queue:cancel', (res) => {
+        resolve(res ?? { ok: true });
+      });
+    });
+  }, []);
+
   return {
     connected,
     reconnecting,
     view,
     error,
     notice,
+    rematchDeclinedBy,
     clearError: () => setError(null),
     clearNotice: () => setNotice(null),
     createRoom,
@@ -255,6 +349,11 @@ export function useGameSocket() {
     setReady,
     sendIntent,
     requestRematch,
+    acceptRematch,
+    declineRematch,
+    cancelRematch,
+    joinQueue,
+    cancelQueue,
   };
 }
 

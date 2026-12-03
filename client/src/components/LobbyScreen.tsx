@@ -1,11 +1,15 @@
 import { useRef, useState } from 'react';
 import { Bot, Clock, HelpCircle, Volume2, VolumeX } from 'lucide-react';
 import {
+  ADVANCED_DEFAULT_LIMITS,
+  CLASSIC_LIMITS,
   DEFAULT_ROOM_SETTINGS,
   type BotDifficulty,
+  type RoomLimits,
   type RoomSettings,
+  type Ruleset,
 } from '@injured-destroyed/shared';
-import { DecoyMaskIcon, SubmarineIcon, TankIcon } from './UnitIcons';
+import { DecoyMaskIcon, TankIcon } from './UnitIcons';
 import { Button, Panel, Stamp, Toggle } from './ui';
 
 interface LobbyScreenProps {
@@ -30,7 +34,7 @@ export function LobbyScreen({
     initialRoomCode ? 'lobby' : 'title'
   );
   const [settings, setSettings] = useState<RoomSettings>(DEFAULT_ROOM_SETTINGS);
-  const [botDifficulty] = useState<BotDifficulty>('tactical');
+  const [botDifficulty] = useState<BotDifficulty>('medium');
   const [joinCode, setJoinCode] = useState(initialRoomCode.toUpperCase().slice(0, 5));
   const [busy, setBusy] = useState(false);
   const [soundHint, setSoundHint] = useState(false);
@@ -198,7 +202,7 @@ export function LobbyScreen({
                   <li>Take turns calling coordinates on Enemy Waters.</li>
                   <li>&ldquo;Injured&rdquo; means a matching unit is in the 8 surrounding cells; &ldquo;Nothing&rdquo; means all 8 are clear.</li>
                   <li>Direct hits destroy the unit and grant an immediate Extra Turn.</li>
-                  <li>Use Relocate, Scan, Mines, and Decoys—destroy all 8 enemy units first to win.</li>
+                  <li>Use Tank Scan, Mines, and Decoys—destroy all 8 enemy units first to win.</li>
                 </ol>
               </details>
             </div>
@@ -208,31 +212,41 @@ export function LobbyScreen({
     );
   }
 
+  const setRuleset = (ruleset: Ruleset) => {
+    setSettings((prev) => ({
+      ...prev,
+      ruleset,
+      limits:
+        ruleset === 'classic'
+          ? { ...CLASSIC_LIMITS }
+          : { ...ADVANCED_DEFAULT_LIMITS },
+    }));
+  };
+
+  const adjustLimit = (key: keyof RoomLimits, delta: number, max: number) => {
+    setSettings((prev) => {
+      if (prev.ruleset !== 'advanced') return prev;
+      const nextVal = Math.max(0, Math.min(max, prev.limits[key] + delta));
+      return {
+        ...prev,
+        limits: { ...prev.limits, [key]: nextVal },
+      };
+    });
+  };
+
   const ruleRows: Array<{
-    key: 'submarineRelocate' | 'tankScan' | 'mine' | 'decoy';
+    key: keyof RoomLimits;
     title: string;
     desc: string;
+    max: number;
     color: string;
     icon: React.ReactNode;
   }> = [
     {
-      key: 'submarineRelocate',
-      title: 'Submarine Relocate',
-      desc: 'Move a submarine one cell, once per game',
-      color: '#4CC9F0',
-      icon: <SubmarineIcon className="w-5 h-5" style={{ color: '#4CC9F0' }} />,
-    },
-    {
-      key: 'tankScan',
-      title: 'Tank Scan',
-      desc: 'Scan a whole row or column, once per game',
-      color: '#B8E04A',
-      icon: <TankIcon className="w-5 h-5" style={{ color: '#B8E04A' }} />,
-    },
-    {
-      key: 'mine',
-      title: 'Mine',
-      desc: 'Trap a cell. Whoever calls it skips a turn',
+      key: 'mines',
+      title: 'Mines',
+      desc: 'Traps: the enemy skips a turn if they hit one',
+      max: 5,
       color: '#FF4D5E',
       icon: (
         <svg viewBox="0 0 24 24" className="w-4 h-4 text-[#FF4D5E]" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
@@ -242,11 +256,20 @@ export function LobbyScreen({
       ),
     },
     {
-      key: 'decoy',
-      title: 'Decoy',
-      desc: 'Place a fake unit that gives false clues',
+      key: 'decoys',
+      title: 'Decoys',
+      desc: 'Fake units that give false clues',
+      max: 3,
       color: '#4CC9F0',
       icon: <DecoyMaskIcon className="w-4 h-4" style={{ color: '#4CC9F0' }} />,
+    },
+    {
+      key: 'scans',
+      title: 'Tank scans',
+      desc: 'Scan a row or column (needs a living tank)',
+      max: 3,
+      color: '#B8E04A',
+      icon: <TankIcon className="w-5 h-5" style={{ color: '#B8E04A' }} />,
     },
   ];
 
@@ -382,45 +405,101 @@ export function LobbyScreen({
                   CREATE ROOM
                 </h2>
                 <p className="font-ui text-xs sm:text-sm text-[#7F9BAA] mt-1">
-                  Pick the rules for your match. Your friend sees them before joining.
+                  Choose the rules, then send the code to your friend.
+                </p>
+              </div>
+
+              {/* Classic / Advanced Segmented Control */}
+              <div className="space-y-1.5">
+                <div className="grid grid-cols-2 p-1 rounded-xl bg-[#0A1520] border border-[#25475A]">
+                  {(['classic', 'advanced'] as const).map((mode) => {
+                    const active = settings.ruleset === mode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        data-testid={`ruleset-${mode}`}
+                        onClick={() => setRuleset(mode)}
+                        className={`py-1.5 rounded-lg font-ui text-xs font-bold uppercase tracking-[0.1em] transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#3DF2A6] text-[#0A1520]'
+                            : 'text-[#7F9BAA] hover:text-[#E8F1F5]'
+                        }`}
+                      >
+                        {mode === 'classic' ? 'Classic' : 'Advanced'}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="font-ui text-xs text-[#7F9BAA]">
+                  {settings.ruleset === 'classic'
+                    ? 'Classic: the normal game. Each player gets 1 tank scan, 1 mine and 1 decoy.'
+                    : 'Advanced: choose how many each player gets, up to 5 mines, 3 decoys and 3 scans.'}
                 </p>
               </div>
 
               <div className="space-y-2.5">
-                {ruleRows.map((row) => (
-                  <div
-                    key={row.key}
-                    className="flex items-center justify-between gap-3 py-1"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span
-                        className="w-9 h-9 rounded-lg border flex items-center justify-center shrink-0"
-                        style={{
-                          borderColor: `${row.color}55`,
-                          backgroundColor: `${row.color}14`,
-                        }}
-                      >
-                        {row.icon}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="font-ui text-sm font-bold text-[#E8F1F5] leading-tight">
-                          {row.title}
-                        </div>
-                        <div className="font-ui text-xs text-[#7F9BAA] truncate">
-                          {row.desc}
+                {ruleRows.map((row) => {
+                  const locked = settings.ruleset === 'classic';
+                  const value = settings.limits[row.key];
+                  return (
+                    <div
+                      key={row.key}
+                      className="flex items-center justify-between gap-3 py-1"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span
+                          className="w-9 h-9 rounded-lg border flex items-center justify-center shrink-0"
+                          style={{
+                            borderColor: `${row.color}55`,
+                            backgroundColor: `${row.color}14`,
+                          }}
+                        >
+                          {row.icon}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="font-ui text-sm font-bold text-[#E8F1F5] leading-tight">
+                            {row.title}
+                          </div>
+                          <div className="font-ui text-xs text-[#7F9BAA] truncate">
+                            {row.desc}
+                          </div>
                         </div>
                       </div>
-                    </div>
 
-                    <Toggle
-                      label={row.title}
-                      checked={settings[row.key]}
-                      onChange={(val) =>
-                        setSettings((prev) => ({ ...prev, [row.key]: val }))
-                      }
-                    />
-                  </div>
-                ))}
+                      <div
+                        className={`inline-flex items-center gap-1 rounded-lg border border-[#25475A] bg-[#0A1520]/80 p-0.5 shrink-0 ${
+                          locked ? 'opacity-55' : ''
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          disabled={locked || value <= 0}
+                          onClick={() => adjustLimit(row.key, -1, row.max)}
+                          aria-label={`Decrease ${row.title}`}
+                          className="w-7 h-7 rounded-md bg-[#17303F] text-[#E8F1F5] font-bold text-sm flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[#1e3d50]"
+                        >
+                          −
+                        </button>
+                        <span
+                          data-testid={`limit-${row.key}`}
+                          className="w-6 text-center font-coord-mono text-sm font-bold text-[#E8F1F5]"
+                        >
+                          {value}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={locked || value >= row.max}
+                          onClick={() => adjustLimit(row.key, 1, row.max)}
+                          aria-label={`Increase ${row.title}`}
+                          className="w-7 h-7 rounded-md bg-[#17303F] text-[#E8F1F5] font-bold text-sm flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[#1e3d50]"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
 
                 {/* Turn timer row */}
                 <div className="flex items-center justify-between gap-3 py-1">
@@ -450,6 +529,9 @@ export function LobbyScreen({
                   />
                 </div>
               </div>
+              <p className="font-ui text-xs text-[#7F9BAA] pt-1">
+                Every mine, decoy or scan uses your whole turn. Both players get the same numbers. Rules are locked once the room is created.
+              </p>
             </div>
 
             <Button

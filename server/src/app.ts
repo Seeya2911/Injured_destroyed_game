@@ -9,7 +9,9 @@ import {
   ALL_CELLS,
   applyIntent,
   applyTurnTimeout,
+  cancelRematch,
   chooseBotIntent,
+  declineRematch,
   oppositePlayer,
   placeUnits,
   projectStateForPlayer,
@@ -89,6 +91,7 @@ export function createGameServer(options: GameServerOptions = {}): GameServerIns
 
   const sweepInterval = setInterval(() => {
     roomManager.cleanupExpiredRooms(30 * 60_000);
+    roomManager.cleanupExpiredQueue(10 * 60_000);
   }, 5 * 60_000);
   sweepInterval.unref();
 
@@ -145,21 +148,21 @@ export function createGameServer(options: GameServerOptions = {}): GameServerIns
     room: RoomRecord,
     actor: PlayerIndex,
     intent: GameIntent,
-    turnSkippedByMine: PlayerIndex | undefined
+    turnSkippedByMine: PlayerIndex | undefined,
+    hitKind?: string
   ): void {
     const oppIndex = oppositePlayer(actor);
     const oppSocketId = room.socketIds[oppIndex];
 
-    if (intent.type === 'submarine_relocate' && oppSocketId) {
-      io.to(oppSocketId).emit('game:notice', {
-        kind: 'submarine_relocated',
-        message: 'Submarine relocated — your Submarine notes were erased.',
-        clearSubmarineNotes: true,
-      });
-    } else if ((intent.type === 'place_mine' || intent.type === 'place_decoy') && oppSocketId) {
+    if ((intent.type === 'place_mine' || intent.type === 'place_decoy') && oppSocketId) {
       io.to(oppSocketId).emit('game:notice', {
         kind: 'trap_placed',
-        message: 'Opponent placed a trap.',
+        message: 'Trap placed',
+      });
+    } else if (intent.type === 'call' && hitKind === 'mine' && oppSocketId) {
+      io.to(oppSocketId).emit('game:notice', {
+        kind: 'mine_triggered',
+        message: 'Your mine was triggered, you get an extra turn',
       });
     }
 
@@ -171,8 +174,8 @@ export function createGameServer(options: GameServerOptions = {}): GameServerIns
           kind: 'mine_skipped',
           message:
             slot === turnSkippedByMine
-              ? 'Mine blast! You lost your normal turn.'
-              : 'Opponent lost their turn to your Mine!',
+              ? 'TURN SKIPPED: you hit a mine'
+              : 'EXTRA TURN: Opponent hit your mine',
         });
       }
     }
@@ -189,7 +192,7 @@ export function createGameServer(options: GameServerOptions = {}): GameServerIns
     }
 
     const botSlot = room.botSlot;
-    const delayMs = options.botDelayMs ?? 650;
+    const delayMs = options.botDelayMs ?? (800 + Math.floor(Math.random() * 700));
     room.botTimerHandle = setTimeout(() => {
       room.botTimerHandle = null;
       if (room.state.phase !== 'playing' || room.state.currentTurn !== botSlot) return;
@@ -209,7 +212,7 @@ export function createGameServer(options: GameServerOptions = {}): GameServerIns
       room.state = res.state;
       room.lastActivityAt = Date.now();
       emitStateToRoom(room);
-      emitPostIntentNotices(room, botSlot, intent, res.turnSkippedByMine);
+      emitPostIntentNotices(room, botSlot, intent, res.turnSkippedByMine, res.event?.hit);
 
       if (room.state.phase === 'playing') {
         scheduleTurnTimer(room);
@@ -336,7 +339,7 @@ export function createGameServer(options: GameServerOptions = {}): GameServerIns
       ack?.({ ok: true });
 
       emitStateToRoom(ctx.room);
-      emitPostIntentNotices(ctx.room, ctx.playerIndex, intent, res.turnSkippedByMine);
+      emitPostIntentNotices(ctx.room, ctx.playerIndex, intent, res.turnSkippedByMine, res.event?.hit);
 
       if (ctx.room.state.phase === 'playing') {
         scheduleTurnTimer(ctx.room);
@@ -353,6 +356,11 @@ export function createGameServer(options: GameServerOptions = {}): GameServerIns
         ack?.({ ok: false, error: 'You are not in an active room.' });
         return;
       }
+
+      const oppIndex = oppositePlayer(ctx.playerIndex);
+      const oppSocketId = ctx.room.socketIds[oppIndex];
+      const oppWasWaiting = Boolean(ctx.room.state.players[oppIndex]?.wantsRematch);
+
       let res = requestRematch(ctx.room.state, ctx.playerIndex);
       if (!res.ok) {
         ack?.({ ok: false, error: res.error });
@@ -372,9 +380,126 @@ export function createGameServer(options: GameServerOptions = {}): GameServerIns
       roomManager.clearBotTimer(ctx.room);
       ack?.({ ok: true });
       emitStateToRoom(ctx.room);
+
+      if (
+        ctx.room.botSlot === null &&
+        ctx.room.state.phase === 'finished' &&
+        !oppWasWaiting &&
+        oppSocketId
+      ) {
+        io.to(oppSocketId).emit('rematch:requested', {
+          from: ctx.playerIndex,
+          name: 'Opponent',
+        });
+      }
+    });
+
+    socket.on('game:rematch:accept', (ack) => {
+      const ctx = roomManager.getBySocket(socket.id);
+      if (!ctx) {
+        ack?.({ ok: false, error: 'You are not in an active room.' });
+        return;
+      }
+      const res = requestRematch(ctx.room.state, ctx.playerIndex);
+      if (!res.ok) {
+        ack?.({ ok: false, error: res.error });
+        return;
+      }
+      ctx.room.state = res.state;
+      ctx.room.lastActivityAt = Date.now();
+      roomManager.clearTurnTimer(ctx.room);
+      roomManager.clearBotTimer(ctx.room);
+      ack?.({ ok: true });
+      emitStateToRoom(ctx.room);
+    });
+
+    socket.on('game:rematch:decline', (ack) => {
+      const ctx = roomManager.getBySocket(socket.id);
+      if (!ctx) {
+        ack?.({ ok: false, error: 'You are not in an active room.' });
+        return;
+      }
+      const oppIndex = oppositePlayer(ctx.playerIndex);
+      const oppSocketId = ctx.room.socketIds[oppIndex];
+      const res = declineRematch(ctx.room.state, ctx.playerIndex);
+      if (!res.ok) {
+        ack?.({ ok: false, error: res.error });
+        return;
+      }
+      ctx.room.state = res.state;
+      ctx.room.lastActivityAt = Date.now();
+      ack?.({ ok: true });
+      emitStateToRoom(ctx.room);
+      if (oppSocketId) {
+        io.to(oppSocketId).emit('rematch:declined', {
+          by: ctx.playerIndex,
+          name: 'Opponent',
+        });
+      }
+    });
+
+    socket.on('game:rematch:cancel', (ack) => {
+      const ctx = roomManager.getBySocket(socket.id);
+      if (!ctx) {
+        ack?.({ ok: false, error: 'You are not in an active room.' });
+        return;
+      }
+      const oppIndex = oppositePlayer(ctx.playerIndex);
+      const oppSocketId = ctx.room.socketIds[oppIndex];
+      const res = cancelRematch(ctx.room.state, ctx.playerIndex);
+      if (!res.ok) {
+        ack?.({ ok: false, error: res.error });
+        return;
+      }
+      ctx.room.state = res.state;
+      ctx.room.lastActivityAt = Date.now();
+      ack?.({ ok: true });
+      emitStateToRoom(ctx.room);
+      if (oppSocketId) {
+        io.to(oppSocketId).emit('rematch:cancelled', {
+          by: ctx.playerIndex,
+        });
+      }
+    });
+
+    socket.on('queue:join', (ack) => {
+      try {
+        const result = roomManager.joinQueue(socket.id);
+        if (result.status === 'matched') {
+          const s0 = io.sockets.sockets.get(result.p0SocketId);
+          const s1 = io.sockets.sockets.get(result.p1SocketId);
+          s0?.join(`room:${result.room.code}`);
+          s1?.join(`room:${result.room.code}`);
+          ack?.({ ok: true });
+          io.to(result.p0SocketId).emit('queue:matched', {
+            roomCode: result.room.code,
+            playerToken: result.tokens[0],
+            you: 0,
+          });
+          io.to(result.p1SocketId).emit('queue:matched', {
+            roomCode: result.room.code,
+            playerToken: result.tokens[1],
+            you: 1,
+          });
+          emitStateToRoom(result.room);
+          return;
+        }
+        ack?.({ ok: true });
+      } catch (err) {
+        ack?.({
+          ok: false,
+          error: err instanceof Error ? err.message : 'Failed to join matchmaking queue.',
+        });
+      }
+    });
+
+    socket.on('queue:cancel', (ack) => {
+      roomManager.cancelQueue(socket.id);
+      ack?.({ ok: true });
     });
 
     socket.on('disconnect', () => {
+      roomManager.cancelQueue(socket.id);
       const result = roomManager.handleDisconnect(socket.id);
       if (!result) return;
       emitStateToRoom(result.room);

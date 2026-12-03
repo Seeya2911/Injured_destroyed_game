@@ -4,12 +4,11 @@ import {
   type ClientAbilityAvailability,
   type ClientGameView,
 } from '@injured-destroyed/shared';
-import { DecoyMaskIcon, SubmarineIcon, TankIcon } from './UnitIcons';
+import { DecoyMaskIcon, TankIcon } from './UnitIcons';
 import { Button } from './ui';
 
 export type AbilityMode =
   | { kind: 'none' }
-  | { kind: 'submarine_relocate'; selectedSubCell: CellId | null }
   | { kind: 'tank_scan' }
   | { kind: 'place_mine' }
   | { kind: 'place_decoy'; pendingCell: CellId | null };
@@ -31,12 +30,11 @@ function getShortDisabledReason(
   avail: ClientAbilityAvailability,
   isMyTurn: boolean
 ): string {
-  if (!avail.enabledByRoom) return 'OFF';
-  if (avail.used) return 'USED';
-  if (!isMyTurn) return 'WAIT';
-  if (avail.reasonIfDisabled?.toLowerCase().includes('tank')) return 'NO TANK';
-  if (avail.reasonIfDisabled?.toLowerCase().includes('submarine')) return 'NO SUB';
-  return 'LOCKED';
+  if (!avail.enabledByRoom) return avail.reasonIfDisabled ?? 'Turned off in Classic';
+  if (avail.remaining <= 0) return avail.reasonIfDisabled ?? 'None left';
+  if (!isMyTurn) return 'Wait for your turn';
+  if (avail.reasonIfDisabled) return avail.reasonIfDisabled;
+  return 'Unavailable';
 }
 
 export function ActionBar({
@@ -81,27 +79,6 @@ export function ActionBar({
   }
 
   const abilities = [
-    {
-      id: 'submarine_relocate' as const,
-      name: 'Relocate',
-      availability: yourAbilities.submarineRelocate,
-      tooltip:
-        'Once per game (requires a living Submarine): click a living Submarine on Your Fleet, then click an adjacent empty uncalled cell.',
-      isActive: abilityMode.kind === 'submarine_relocate',
-      accent: '#4CC9F0',
-      renderIcon: (dimmed: boolean) => (
-        <SubmarineIcon
-          className={`w-5 h-5 ${dimmed ? 'opacity-35' : ''}`}
-          style={{ color: '#4CC9F0' }}
-        />
-      ),
-      onClick: () =>
-        onChangeAbilityMode(
-          abilityMode.kind === 'submarine_relocate'
-            ? { kind: 'none' }
-            : { kind: 'submarine_relocate', selectedSubCell: null }
-        ),
-    },
     {
       id: 'tank_scan' as const,
       name: 'Scan',
@@ -166,7 +143,7 @@ export function ActionBar({
     (l) =>
       l.kind === 'call' &&
       l.actor === view.you &&
-      (l.hit === 'unit' || (l.injuredTypes && l.injuredTypes.length > 0))
+      (l.hit === 'unit' || Object.keys(l.injuredCounts ?? {}).length > 0)
   ).length;
 
   return (
@@ -229,6 +206,10 @@ export function ActionBar({
                 : ab.availability.canUseNow && isMyTurn
                   ? 'AVAILABLE'
                   : getShortDisabledReason(ab.availability, isMyTurn);
+              const countLabel =
+                ab.availability.limit > 0
+                  ? `${ab.name} ×${ab.availability.remaining}`
+                  : ab.name;
 
               return (
                 <button
@@ -236,7 +217,7 @@ export function ActionBar({
                   type="button"
                   data-testid={`ability-${ab.id}`}
                   disabled={disabled && !ab.isActive}
-                  title={ab.tooltip}
+                  title={ab.availability.reasonIfDisabled ?? ab.tooltip}
                   onClick={ab.onClick}
                   className={`h-[50px] px-3 rounded-xl border flex items-center gap-2.5 transition-all select-none ${
                     ab.isActive
@@ -250,11 +231,11 @@ export function ActionBar({
                     {ab.renderIcon(disabled && !ab.isActive)}
                   </span>
                   <div className="flex flex-col items-start leading-none">
-                    <span className="font-ui text-xs font-bold text-[#E8F1F5]">
-                      {ab.name}
+                    <span className="font-ui text-xs font-bold text-[#E8F1F5] whitespace-nowrap">
+                      {countLabel}
                     </span>
                     <span
-                      className="font-coord-mono text-[9px] font-bold uppercase tracking-wider mt-0.5"
+                      className="font-coord-mono text-[9px] font-bold uppercase tracking-wider mt-0.5 whitespace-nowrap"
                       style={{
                         color: ab.isActive
                           ? '#FFB547'
@@ -328,7 +309,7 @@ export function ActionBar({
                 </Button>
               </div>
 
-              <div className="grid grid-cols-5 gap-1.5">
+              <div className="grid grid-cols-4 gap-1.5">
                 {abilities.map((ab) => {
                   const disabled = !isMyTurn || !ab.availability.canUseNow || submitting;
                   return (
@@ -336,6 +317,7 @@ export function ActionBar({
                       key={ab.id}
                       type="button"
                       disabled={disabled && !ab.isActive}
+                      title={ab.availability.reasonIfDisabled ?? ab.tooltip}
                       onClick={ab.onClick}
                       className={`rounded-xl border py-1.5 px-1 flex flex-col items-center justify-center gap-0.5 ${
                         ab.isActive
@@ -347,7 +329,9 @@ export function ActionBar({
                     >
                       {ab.renderIcon(disabled && !ab.isActive)}
                       <span className="font-ui text-[10px] font-bold text-[#E8F1F5] leading-none">
-                        {ab.name}
+                        {ab.availability.limit > 0
+                          ? `${ab.name} ×${ab.availability.remaining}`
+                          : ab.name}
                       </span>
                     </button>
                   );

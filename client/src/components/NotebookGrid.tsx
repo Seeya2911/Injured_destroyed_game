@@ -4,6 +4,7 @@ import {
   COLS,
   ROWS,
   UNIT_META,
+  formatInjuredCountsPhrase,
   type BoardUnit,
   type CalledCellRecord,
   type CellId,
@@ -16,7 +17,7 @@ import {
 import {
   NOTE_OPTIONS,
   describeNoteKind,
-  getEffectiveInjuredTypes,
+  getEffectiveInjuredEntries,
   noteKindToUnitType,
   type ClientCellNote,
   type ClientNotesMap,
@@ -248,31 +249,31 @@ export function NotebookGrid({
 
     if (mode === 'rough') {
       if (call) {
-        const { visible, erasedSubmarineClue } = getEffectiveInjuredTypes(call, latestOppRelocateTurn);
+        const injuredPhrase = formatInjuredCountsPhrase(call.injuredCounts);
+        const visible = getEffectiveInjuredEntries(call);
         if (call.hit === 'unit' && call.destroyedUnitType) {
           const base = `${cellId}: called. Enemy ${UNIT_META[call.destroyedUnitType].label} destroyed`;
-          return visible.length > 0
-            ? `${base}; also ${visible.map((t) => `${UNIT_META[t].label} injured`).join(', ')}.`
-            : `${base}.`;
+          return injuredPhrase ? `${base}; also ${injuredPhrase}.` : `${base}.`;
         }
         if (call.hit === 'mine') {
           return `${cellId}: called. Mine triggered here${
-            visible.length > 0 ? ` (${visible.map((t) => `${UNIT_META[t].label} injured`).join(', ')})` : ''
+            injuredPhrase ? ` (${injuredPhrase})` : ''
           }.`;
         }
         if (call.hit === 'decoy') {
           return `${cellId}: called. Decoy exposed here (not a real unit)${
-            visible.length > 0 ? `; ${visible.map((t) => `${UNIT_META[t].label} injured`).join(', ')}` : ''
+            injuredPhrase ? `; ${injuredPhrase}` : ''
           }.`;
         }
         if (visible.length > 0) {
           const injuredDesc = visible
-            .map((t) => `${UNIT_META[t].label} injured (a ${UNIT_META[t].label} is touching this cell)`)
+            .map(({ type, count }) =>
+              count === 1
+                ? `${UNIT_META[type].label} injured (1 ${UNIT_META[type].label} touches this cell)`
+                : `${count} ${UNIT_META[type].pluralLabel} injured (${count} ${UNIT_META[type].pluralLabel} touch this cell)`
+            )
             .join('; ');
           return `${cellId}: called. ${injuredDesc}.`;
-        }
-        if (erasedSubmarineClue) {
-          return `${cellId}: called earlier (Submarine injury clue cleared after relocation).`;
         }
         return `${cellId}: called. Clear (nothing on this cell or touching it).`;
       }
@@ -916,10 +917,7 @@ function RoughCellContent({
   latestOppRelocateTurn: number;
 }) {
   if (call) {
-    const { visible: injuredVisible, erasedSubmarineClue } = getEffectiveInjuredTypes(
-      call,
-      latestOppRelocateTurn
-    );
+    const injuredVisible = getEffectiveInjuredEntries(call);
 
     if (call.hit === 'unit' && call.destroyedUnitType) {
       return (
@@ -933,9 +931,14 @@ function RoughCellContent({
           />
           {injuredVisible.length > 0 && (
             <div className="absolute -bottom-0.5 right-0 flex items-center gap-0.5 bg-[var(--paper-card)] rounded px-0.5 border border-[var(--paper-border)]">
-              {injuredVisible.map((t) => (
-                <span key={t} className="inline-flex items-center">
+              {injuredVisible.map(({ type: t, count }) => (
+                <span key={t} className="inline-flex items-center gap-0.5">
                   <UnitIcon type={t} className="w-2.5 h-2.5" style={{ color: 'var(--ink-blue)' }} />
+                  {count >= 2 && (
+                    <span className="font-coord-mono text-[8px] font-bold leading-none text-[var(--ink-blue)]">
+                      {count}
+                    </span>
+                  )}
                   <span className="w-1 h-1 rounded-full bg-[var(--ink-red)]" />
                 </span>
               ))}
@@ -951,9 +954,14 @@ function RoughCellContent({
           <HandMineMark triggered sizeClass="w-[68%] h-[68%]" />
           {injuredVisible.length > 0 && (
             <div className="absolute bottom-0 right-0 flex items-center gap-0.5 bg-[var(--paper-card)] rounded px-0.5">
-              {injuredVisible.map((t) => (
-                <span key={t} className="inline-flex items-center">
+              {injuredVisible.map(({ type: t, count }) => (
+                <span key={t} className="inline-flex items-center gap-0.5">
                   <UnitIcon type={t} className="w-2.5 h-2.5" style={{ color: 'var(--ink-blue)' }} />
+                  {count >= 2 && (
+                    <span className="font-coord-mono text-[8px] font-bold leading-none text-[var(--ink-blue)]">
+                      {count}
+                    </span>
+                  )}
                   <span className="w-1 h-1 rounded-full bg-[var(--ink-red)]" />
                 </span>
               ))}
@@ -972,9 +980,14 @@ function RoughCellContent({
           </span>
           {injuredVisible.length > 0 && (
             <div className="absolute top-0 right-0 flex items-center gap-0.5">
-              {injuredVisible.map((t) => (
-                <span key={t} className="inline-flex items-center">
+              {injuredVisible.map(({ type: t, count }) => (
+                <span key={t} className="inline-flex items-center gap-0.5">
                   <UnitIcon type={t} className="w-2.5 h-2.5" style={{ color: 'var(--ink-blue)' }} />
+                  {count >= 2 && (
+                    <span className="font-coord-mono text-[8px] font-bold leading-none text-[var(--ink-blue)]">
+                      {count}
+                    </span>
+                  )}
                   <span className="w-1 h-1 rounded-full bg-[var(--ink-red)]" />
                 </span>
               ))}
@@ -989,7 +1002,7 @@ function RoughCellContent({
         <div
           className={`grid ${injuredVisible.length > 1 ? 'grid-cols-2' : 'grid-cols-1'} gap-0.5 items-center justify-items-center w-full px-0.5`}
         >
-          {injuredVisible.map((t) => (
+          {injuredVisible.map(({ type: t, count }) => (
             <span
               key={t}
               className="inline-flex items-center justify-center gap-0.5 px-0.5 py-0.5 rounded bg-[var(--paper-card-alt)] border border-[var(--paper-border)]"
@@ -999,6 +1012,11 @@ function RoughCellContent({
                 className={injuredVisible.length > 2 ? 'w-3 h-3' : 'w-3.5 h-3.5'}
                 style={{ color: 'var(--ink-blue)' }}
               />
+              {count >= 2 && (
+                <span className="font-coord-mono text-[9px] font-bold leading-none text-[var(--ink-blue)]">
+                  {count}
+                </span>
+              )}
               <span className="w-1.5 h-1.5 rounded-full bg-[var(--ink-red)] shrink-0" />
             </span>
           ))}
@@ -1011,7 +1029,7 @@ function RoughCellContent({
       <div className="flex flex-col items-center justify-center leading-none opacity-65">
         <HandCrossX color="pencil" sizeClass="w-3.5 h-3.5" />
         <span className="font-note text-[9px] font-bold leading-none" style={{ color: 'var(--ink-pencil)' }}>
-          {erasedSubmarineClue ? 'moved' : 'clear'}
+          {'clear'}
         </span>
       </div>
     );

@@ -1,6 +1,11 @@
 import { useMemo, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from 'lucide-react';
-import { UNIT_META, type PlayerIndex, type PublicLogEntry } from '@injured-destroyed/shared';
+import {
+  UNIT_META,
+  formatInjuredCountsPhrase,
+  type PlayerIndex,
+  type PublicLogEntry,
+} from '@injured-destroyed/shared';
 
 interface CallLogMarginProps {
   logs: PublicLogEntry[];
@@ -21,10 +26,7 @@ export function formatLogLine(entry: PublicLogEntry, you: PlayerIndex): {
 
   switch (entry.kind) {
     case 'call': {
-      const injured =
-        entry.injuredTypes && entry.injuredTypes.length > 0
-          ? entry.injuredTypes.map((t) => UNIT_META[t].label).join(' and ') + ' injured'
-          : '';
+      const injured = formatInjuredCountsPhrase(entry.injuredCounts);
       if (entry.hit === 'unit' && entry.destroyedUnitType) {
         const base = `${UNIT_META[entry.destroyedUnitType].label} destroyed! Extra turn`;
         return {
@@ -49,23 +51,13 @@ export function formatLogLine(entry: PublicLogEntry, you: PlayerIndex): {
           tone: 'amber',
         };
       }
-      const outcome = injured
-        ? isMe
-          ? injured
-          : `Your ${injured.replace(' injured', ' is injured')}`
-        : 'Nothing';
+      const outcome = injured || 'Nothing';
       return {
         text: `${who} called ${entry.cell}: ${outcome}`,
         outcome,
         tone: injured ? 'amber' : 'pencil',
       };
     }
-    case 'submarine_relocate':
-      return {
-        text: `${who} relocated a Submarine`,
-        outcome: `${who} relocated Submarine`,
-        tone: 'blue',
-      };
     case 'tank_scan': {
       const targetLabel =
         entry.scanAxis === 'row' ? `Row ${entry.scanTarget}` : `Col ${entry.scanTarget}`;

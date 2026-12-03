@@ -12,10 +12,23 @@ import {
 import { soundEngine } from './utils/sound';
 import { TopBar } from './components/TopBar';
 import { OnboardingModal } from './components/OnboardingModal';
-import { LobbyScreen } from './components/LobbyScreen';
+import { TitleScreen, type MenuRoute } from './components/TitleScreen';
+import { PlayOnlinePage } from './components/PlayOnlinePage';
+import { FriendRoomPage } from './components/FriendRoomPage';
+import { JoinRoomPage } from './components/JoinRoomPage';
+import { BotSetupPage } from './components/BotSetupPage';
+import { AuthModal } from './components/AuthModal';
 import { SetupScreen } from './components/SetupScreen';
 import { GamePlayScreen } from './components/GamePlayScreen';
 import { ReplayScreen } from './components/ReplayScreen';
+
+function readRouteFromLocation(hasUrlRoom: boolean): MenuRoute {
+  const path = window.location.pathname;
+  if (path === '/play' || path === '/friend' || path === '/join' || path === '/bot') {
+    return path;
+  }
+  return hasUrlRoom ? '/join' : '/';
+}
 
 export function App() {
   const {
@@ -24,6 +37,7 @@ export function App() {
     view,
     error,
     notice,
+    rematchDeclinedBy,
     clearError,
     clearNotice,
     createRoom,
@@ -33,8 +47,24 @@ export function App() {
     setReady,
     sendIntent,
     requestRematch,
+    acceptRematch,
+    declineRematch,
+    cancelRematch,
+    joinQueue,
+    cancelQueue,
   } = useGameSocket();
 
+  const initialUrlRoom =
+    new URLSearchParams(window.location.search)
+      .get('room')
+      ?.trim()
+      .toUpperCase()
+      .slice(0, 5) ?? '';
+
+  const [route, setRoute] = useState<MenuRoute>(() =>
+    readRouteFromLocation(Boolean(initialUrlRoom))
+  );
+  const [authModal, setAuthModal] = useState<'login' | 'signup' | null>(null);
   const [theme, setTheme] = useState<'light' | 'dark'>(loadTheme);
   const [muted, setMuted] = useState<boolean>(loadMuted);
   const [tutorialOpen, setTutorialOpen] = useState<boolean>(() => !loadTutorialSeen());
@@ -44,12 +74,21 @@ export function App() {
 
   const clockOffsetRef = useRef<number>(0);
 
-  const initialUrlRoom =
-    new URLSearchParams(window.location.search)
-      .get('room')
-      ?.trim()
-      .toUpperCase()
-      .slice(0, 5) ?? '';
+  const navigate = useCallback((nextPath: MenuRoute) => {
+    setRoute(nextPath);
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({}, '', nextPath);
+    }
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const hasRoom = Boolean(new URLSearchParams(window.location.search).get('room'));
+      setRoute(readRouteFromLocation(hasRoom));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -122,7 +161,12 @@ export function App() {
     setLocalToast(message);
   }, []);
 
-  const phaseKey = !view ? 'lobby' : view.phase;
+  const handleLeaveToHome = useCallback(() => {
+    leaveRoom();
+    navigate('/');
+  }, [leaveRoom, navigate]);
+
+  const phaseKey = !view ? `menu-${route}` : view.phase;
 
   return (
     <div className="tactical-bg h-[100dvh] w-full overflow-hidden flex flex-col transition-colors">
@@ -137,7 +181,7 @@ export function App() {
         onToggleMute={() => setMuted((m) => !m)}
         onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
         onOpenHelp={() => setTutorialOpen(true)}
-        onLeaveRoom={leaveRoom}
+        onLeaveRoom={handleLeaveToHome}
       />
 
       {/* Non-blocking Floating Error & Notice Toasts */}
@@ -157,7 +201,7 @@ export function App() {
             </motion.div>
           )}
 
-          {(localToast || (notice && notice.kind !== 'submarine_relocated')) && (
+          {(localToast || notice) && (
             <motion.div
               key={`toast-${localToast ?? notice?.id}`}
               initial={{ opacity: 0, y: -8 }}
@@ -187,27 +231,62 @@ export function App() {
             transition={{ duration: 0.18 }}
             className="h-full min-h-0 overflow-hidden"
           >
-            {!view || view.phase === 'lobby' ? (
-              view?.phase === 'lobby' ? (
-                <SetupScreen
-                  key={`setup-${view.gameNumber}`}
-                  view={view}
-                  onPlaceUnits={placeUnits}
-                  onSetReady={setReady}
+            {!view ? (
+              route === '/play' ? (
+                <PlayOnlinePage
+                  connected={connected}
+                  onJoinQueue={joinQueue}
+                  onCancelQueue={cancelQueue}
+                  onBack={() => navigate('/')}
+                  onNavigate={navigate}
                 />
-              ) : (
-                <LobbyScreen
+              ) : route === '/friend' ? (
+                <FriendRoomPage
+                  connected={connected}
+                  view={null}
+                  onCreateRoom={async (settings) => {
+                    await createRoom(settings);
+                  }}
+                  onLeaveRoom={handleLeaveToHome}
+                  onBack={() => navigate('/')}
+                />
+              ) : route === '/join' ? (
+                <JoinRoomPage
                   connected={connected}
                   initialRoomCode={initialUrlRoom}
-                  onCreateRoom={async (settings, options) => {
-                    await createRoom(settings, options);
-                  }}
                   onJoinRoom={async (code) => {
                     await joinRoom(code);
                   }}
+                  onBack={() => navigate('/')}
+                  onNavigate={navigate}
+                />
+              ) : route === '/bot' ? (
+                <BotSetupPage
+                  connected={connected}
+                  onStartBotMatch={async (settings, botDifficulty) => {
+                    await createRoom(settings, { vsBot: true, botDifficulty });
+                  }}
+                  onBack={() => navigate('/')}
+                />
+              ) : (
+                <TitleScreen
+                  muted={muted}
+                  onToggleMute={() => setMuted((m) => !m)}
+                  onNavigate={navigate}
                   onOpenTutorial={() => setTutorialOpen(true)}
+                  onOpenAuth={(mode) => setAuthModal(mode)}
                 />
               )
+            ) : view.phase === 'lobby' ? (
+              <FriendRoomPage
+                connected={connected}
+                view={view}
+                onCreateRoom={async (settings) => {
+                  await createRoom(settings);
+                }}
+                onLeaveRoom={handleLeaveToHome}
+                onBack={handleLeaveToHome}
+              />
             ) : view.phase === 'setup' ? (
               <SetupScreen
                 key={`setup-${view.gameNumber}`}
@@ -226,8 +305,12 @@ export function App() {
             ) : (
               <ReplayScreen
                 view={view}
+                rematchDeclinedBy={rematchDeclinedBy}
                 onRequestRematch={requestRematch}
-                onLeaveRoom={leaveRoom}
+                onAcceptRematch={acceptRematch}
+                onDeclineRematch={declineRematch}
+                onCancelRematch={cancelRematch}
+                onLeaveRoom={handleLeaveToHome}
               />
             )}
           </motion.div>
@@ -235,6 +318,12 @@ export function App() {
       </main>
 
       <OnboardingModal open={tutorialOpen} onClose={handleCloseTutorial} />
+      <AuthModal
+        key={authModal ?? 'closed'}
+        open={authModal !== null}
+        initialMode={authModal ?? 'login'}
+        onClose={() => setAuthModal(null)}
+      />
     </div>
   );
 }

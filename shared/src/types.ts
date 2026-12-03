@@ -36,9 +36,8 @@ export const UNIT_META: Record<UnitType, UnitMetadata> = {
     pluralLabel: 'Submarines',
     injuredStamp: 'Submarine injured',
     injuredCode: 'SI',
-    abilityName: 'Submarine Relocate',
-    abilityDescription:
-      'Once per game: move a living Submarine 1 cell in any direction (including diagonals) to an empty cell your opponent has not called.',
+    abilityName: null,
+    abilityDescription: null,
   },
   tank: {
     type: 'tank',
@@ -77,27 +76,41 @@ export type PlayerIndex = 0 | 1;
 
 export type GamePhase = 'lobby' | 'setup' | 'playing' | 'finished';
 
+export type Ruleset = 'classic' | 'advanced';
+
+export interface RoomLimits {
+  mines: number;
+  decoys: number;
+  scans: number;
+}
+
 export interface RoomSettings {
-  submarineRelocate: boolean;
-  tankScan: boolean;
-  mine: boolean;
-  decoy: boolean;
+  ruleset: Ruleset;
+  limits: RoomLimits;
   turnTimerSeconds: 0 | 30;
 }
 
-export const DEFAULT_ROOM_SETTINGS: RoomSettings = {
-  submarineRelocate: true,
-  tankScan: true,
-  mine: true,
-  decoy: true,
-  turnTimerSeconds: 0,
+export const CLASSIC_LIMITS: RoomLimits = {
+  mines: 1,
+  decoys: 1,
+  scans: 1,
+};
+
+export const ADVANCED_DEFAULT_LIMITS: RoomLimits = {
+  mines: 3,
+  decoys: 2,
+  scans: 2,
 };
 
 export const CLASSIC_ROOM_SETTINGS: RoomSettings = {
-  submarineRelocate: false,
-  tankScan: false,
-  mine: false,
-  decoy: false,
+  ruleset: 'classic',
+  limits: { ...CLASSIC_LIMITS },
+  turnTimerSeconds: 0,
+};
+
+export const DEFAULT_ROOM_SETTINGS: RoomSettings = {
+  ruleset: 'classic',
+  limits: { ...CLASSIC_LIMITS },
   turnTimerSeconds: 0,
 };
 
@@ -131,20 +144,21 @@ export interface DecoyTrap {
 
 export type CellHitKind = 'nothing' | 'unit' | 'mine' | 'decoy';
 
+export type InjuredCounts = Partial<Record<UnitType, number>>;
+
 export interface CalledCellRecord {
   cell: CellId;
   turnNumber: number;
   hit: CellHitKind;
   destroyedUnitType?: UnitType;
-  injuredTypes: UnitType[];
+  injuredCounts: InjuredCounts;
   summaryText: string;
 }
 
-export interface PlayerUsedAbilities {
-  submarineRelocate: boolean;
-  tankScan: boolean;
-  mine: boolean;
-  decoy: boolean;
+export interface PlayerAbilityCounts {
+  minesLeft: number;
+  decoysLeft: number;
+  scansLeft: number;
 }
 
 export interface PlayerState {
@@ -153,16 +167,15 @@ export interface PlayerState {
   ready: boolean;
   wantsRematch: boolean;
   units: BoardUnit[];
-  mine: MineTrap | null;
-  decoy: DecoyTrap | null;
+  mines: MineTrap[];
+  decoys: DecoyTrap[];
   calledOpponentCells: Record<string, CalledCellRecord>;
-  usedAbilities: PlayerUsedAbilities;
+  abilityCounts: PlayerAbilityCounts;
   pendingMineSkip: boolean;
 }
 
 export type LogEntryKind =
   | 'call'
-  | 'submarine_relocate'
   | 'tank_scan'
   | 'trap_placed'
   | 'turn_skipped'
@@ -177,7 +190,7 @@ export interface PublicLogEntry {
   cell?: CellId;
   hit?: CellHitKind;
   destroyedUnitType?: UnitType;
-  injuredTypes?: UnitType[];
+  injuredCounts?: InjuredCounts;
   extraTurn?: boolean;
   scanAxis?: 'row' | 'col';
   scanTarget?: RowLetter | ColNumber;
@@ -187,8 +200,8 @@ export interface PublicLogEntry {
 
 export interface ReplayBoardSnapshot {
   units: BoardUnit[];
-  mine: MineTrap | null;
-  decoy: DecoyTrap | null;
+  mines: MineTrap[];
+  decoys: DecoyTrap[];
   incomingCalls: Record<string, CalledCellRecord>;
 }
 
@@ -200,11 +213,9 @@ export interface ReplayFrame {
   actor: PlayerIndex;
   kind: ReplayFrameKind;
   cell?: CellId;
-  fromCell?: CellId;
-  toCell?: CellId;
   hit?: CellHitKind;
   destroyedUnitType?: UnitType;
-  injuredTypes?: UnitType[];
+  injuredCounts?: InjuredCounts;
   extraTurn?: boolean;
   scanAxis?: 'row' | 'col';
   scanTarget?: RowLetter | ColNumber;
@@ -219,7 +230,7 @@ export interface ReplayData {
   frames: ReplayFrame[];
 }
 
-export type BotDifficulty = 'casual' | 'tactical';
+export type BotDifficulty = 'easy' | 'medium' | 'hard';
 
 export interface GameState {
   roomCode: string;
@@ -227,11 +238,13 @@ export interface GameState {
   phase: GamePhase;
   settings: RoomSettings;
   isBotMatch: boolean;
+  countsForRecord: boolean;
   botDifficulty: BotDifficulty;
   players: [PlayerState | null, PlayerState | null];
   currentTurn: PlayerIndex;
   startingPlayer: PlayerIndex;
   isExtraTurn: boolean;
+  mineBonusTurnFor: PlayerIndex | null;
   turnNumber: number;
   winner: PlayerIndex | null;
   turnDeadline: number | null;
@@ -248,6 +261,8 @@ export interface UnitTypeRosterSummary {
 }
 
 export interface ClientAbilityAvailability {
+  remaining: number;
+  limit: number;
   used: boolean;
   enabledByRoom: boolean;
   canUseNow: boolean;
@@ -260,6 +275,7 @@ export interface ClientGameView {
   phase: GamePhase;
   settings: RoomSettings;
   isBotMatch: boolean;
+  countsForRecord: boolean;
   botDifficulty: BotDifficulty;
   you: PlayerIndex;
   opponentJoined: boolean;
@@ -270,14 +286,15 @@ export interface ClientGameView {
   yourWantsRematch: boolean;
   currentTurn: PlayerIndex;
   isExtraTurn: boolean;
+  mineBonusTurn: boolean;
   turnNumber: number;
   winner: PlayerIndex | null;
   turnDeadline: number | null;
   serverNow: number;
   fairGrid: {
     units: BoardUnit[];
-    mine: MineTrap | null;
-    decoy: DecoyTrap | null;
+    mines: MineTrap[];
+    decoys: DecoyTrap[];
     incomingCalls: Record<string, CalledCellRecord>;
   };
   roughGrid: {
@@ -286,11 +303,11 @@ export interface ClientGameView {
   yourRoster: BoardUnit[];
   opponentRoster: UnitTypeRosterSummary[];
   yourAbilities: {
-    submarineRelocate: ClientAbilityAvailability;
     tankScan: ClientAbilityAvailability;
     mine: ClientAbilityAvailability;
     decoy: ClientAbilityAvailability;
   };
+  abilityCounts: PlayerAbilityCounts;
   pendingMineSkip: {
     you: boolean;
     opponent: boolean;
@@ -301,7 +318,6 @@ export interface ClientGameView {
 
 export type GameIntent =
   | { type: 'call'; cell: CellId }
-  | { type: 'submarine_relocate'; fromCell: CellId; toCell: CellId }
   | { type: 'tank_scan'; axis: 'row' | 'col'; target: RowLetter | ColNumber }
   | { type: 'place_mine'; cell: CellId }
   | { type: 'place_decoy'; cell: CellId; fakeType: UnitType };
@@ -350,14 +366,32 @@ export interface ClientToServerEvents {
   'game:rematch': (
     ack?: (res: { ok: true } | { ok: false; error: string }) => void
   ) => void;
+  'game:rematch:accept': (
+    ack?: (res: { ok: true } | { ok: false; error: string }) => void
+  ) => void;
+  'game:rematch:decline': (
+    ack?: (res: { ok: true } | { ok: false; error: string }) => void
+  ) => void;
+  'game:rematch:cancel': (
+    ack?: (res: { ok: true } | { ok: false; error: string }) => void
+  ) => void;
+  'queue:join': (
+    ack?: (res: { ok: true } | { ok: false; error: string }) => void
+  ) => void;
+  'queue:cancel': (
+    ack?: (res: { ok: true }) => void
+  ) => void;
 }
 
 export interface ServerToClientEvents {
   'game:state': (view: ClientGameView) => void;
   'game:notice': (notice: {
-    kind: 'submarine_relocated' | 'trap_placed' | 'mine_skipped' | 'turn_timeout' | 'opponent_disconnected' | 'opponent_reconnected';
+    kind: 'trap_placed' | 'mine_triggered' | 'mine_skipped' | 'turn_timeout' | 'opponent_disconnected' | 'opponent_reconnected';
     message: string;
-    clearSubmarineNotes?: boolean;
   }) => void;
   'game:error': (payload: { message: string }) => void;
+  'rematch:requested': (payload: { from: PlayerIndex; name: string }) => void;
+  'rematch:declined': (payload: { by: PlayerIndex; name: string }) => void;
+  'rematch:cancelled': (payload: { by: PlayerIndex }) => void;
+  'queue:matched': (payload: { roomCode: string; playerToken: string; you: PlayerIndex }) => void;
 }
